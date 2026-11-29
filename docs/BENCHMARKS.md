@@ -76,3 +76,20 @@ cargo bench -p packetboat-core --bench transfer -- --profile standard
 ## 自动运行
 
 `.github/workflows/benchmark.yml` 支持手动选择 profile，并每周运行一次 `standard`。Markdown 会写入 Job Summary，Markdown/JSON 原始报告作为 30 天构建产物保存。普通 CI 不运行长基准。
+
+## Desktop resource audit
+
+桌面端资源审计使用 release 构建，自动验证低内存托盘、WebView 重建、空闲 CPU 和私有内存：
+
+```powershell
+pnpm run build:desktop:check
+pnpm run audit:desktop
+```
+
+默认执行 3 轮隐藏/恢复；如需长时间浸泡测试：
+
+```powershell
+pwsh -NoProfile -File scripts/resource-audit.ps1 -Mode soak -SoakMinutes 720
+```
+
+脚本通过 `PACKETBOAT_LOW_MEMORY_TRAY_DELAY_MS` 缩短低内存释放等待时间，仅用于测试，不改变用户设置。运行前必须关闭现有 PacketBoat 进程。

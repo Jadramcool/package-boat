@@ -1,7 +1,7 @@
 // Tauri 命令桥：封装 tauri-specta 生成的 commands，前端组件不直接接触 tauri API。
 // 命令签名与 Rust `commands.rs` 由 bindings.ts 同步，新增命令需在 Rust 侧
 // `collect_commands!` 注册后重跑 `cargo test -p packetboat-desktop` 重新导出。
-import { commands, events, type ActiveTransfer, type AppError, type ConnectedDevice, type HistoryEntry, type Item, type TransferProgress } from './bindings'
+import { commands, events, type ActiveTransfer, type AppError, type ConnectedDevice, type DesktopSnapshot, type HistoryEntry, type Item, type TransferProgress } from './bindings'
 import type { DesktopSettings, DesktopState } from './types'
 
 /** 旧命名别名（组件层仍使用 DesktopItem）。 */
@@ -19,6 +19,11 @@ async function unwrap<T>(result: Promise<{ status: 'ok'; data: T } | { status: '
 
 export async function getState(): Promise<DesktopState> {
   return commands.getState()
+}
+
+/** 一次 IPC 获取桌面端运行时快照；历史列表可按需附带。 */
+export async function getDesktopSnapshot(includeHistory = true): Promise<DesktopSnapshot> {
+  return commands.getDesktopSnapshot(includeHistory)
 }
 
 /** 当前已连接设备（服务未运行时返回空列表）。 */
@@ -49,6 +54,11 @@ export async function createNote(title: string, content: string): Promise<Deskto
 /** 清空传输历史，返回删除条数。 */
 export async function clearTransferHistory(): Promise<number> {
   return unwrap(commands.clearTransferHistory())
+}
+
+/** 更新隐藏到托盘后释放 WebView 的等待分钟数；0 关闭。 */
+export async function setLowMemoryTrayMinutes(minutes: number): Promise<DesktopSettings> {
+  return unwrap(commands.setLowMemoryTrayMinutes(minutes))
 }
 
 /** 更新传输历史保留天数（0 关闭并清空）。 */

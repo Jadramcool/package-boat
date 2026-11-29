@@ -49,6 +49,7 @@ export type DesktopState = {
   host: DesktopHostState
   settings: DesktopSettings
   items: readonly DesktopItem[]
+  catalog_revision: number
   version: string
   devices: readonly DesktopDevice[]
 }

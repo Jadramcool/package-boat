@@ -35,6 +35,12 @@ Vue browser UI ── HTTP/SSE ──> packetboat-core
 
 传输结束后由 `TransferRegistry` 写入主机侧历史（`history.rs` → 数据目录 `history.json`）：状态为 `complete` / `cancelled` / `incomplete`。每个实际传输事件生成独立历史 ID；并发 Range 共用一个任务，后续重新下载则生成新记录。条目同时保存实际 `transferred_bytes` 与 `total_bytes`，按 `settings.history_retention_days`（默认 7 天，0 关闭并清空）和 500 条硬上限裁剪。桌面通过 Tauri 命令、浏览器通过 `GET/DELETE /api/history` 读取与清空。
 
+## 桌面资源边界
+
+桌面端通过单个运行时快照获取设备、活跃传输、任务栏进度和按需历史。Catalog 使用单调 revision：只有真实条目/下载次数变化时才重新拉取完整清单，避免大目录每 5 秒重复序列化。
+
+传输进度由核心层 `watch` 版本通道合并为 Tauri 事件，窗口隐藏或销毁时不向前端推送。关闭到托盘后默认保留窗口 10 分钟；超时销毁 WebView，只保留 Rust 服务与托盘，再次打开时重建窗口并从快照恢复界面。显式退出和更新重启不受“最后窗口关闭”保护影响。
+
 ## 持久化
 
 设置、catalog 与传输历史使用“同目录临时文件 → 同步 → 原子替换”写入。catalog 只在用户明确共享文件或上传完成时登记条目；接收目录中的既有文件仅在开启 inbox 扫描时出现在列表，且不会写入 catalog.json。

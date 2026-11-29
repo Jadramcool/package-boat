@@ -11,12 +11,13 @@
 mod commands;
 mod error;
 mod events;
+mod runtime_events;
 mod state;
 mod tray;
 mod window;
 
-use events::{ErrorNotice, StateChanged, SuccessNotice};
-use state::{emit_state_changed, Desktop};
+use events::{ErrorNotice, StateChanged, SuccessNotice, TransfersChanged, WindowVisibilityChanged};
+use state::{emit_state_changed, emit_window_visibility, Desktop};
 use tauri::{Manager, WindowEvent};
 use tauri_specta::{collect_commands, collect_events, Builder};
 use tracing::{info, warn};
@@ -53,6 +54,7 @@ mod tests {
         let builder = Builder::<tauri::Wry>::new()
             .commands(collect_commands![
                 commands::get_state,
+                commands::get_desktop_snapshot,
                 commands::get_connected_devices,
                 commands::get_active_transfers,
                 commands::get_transfer_history,
@@ -60,6 +62,7 @@ mod tests {
                 commands::create_note,
                 commands::clear_transfer_history,
                 commands::set_history_retention,
+                commands::set_low_memory_tray_minutes,
                 commands::cancel_transfer,
                 commands::pause_transfer,
                 commands::resume_transfer,
@@ -76,7 +79,13 @@ mod tests {
                 commands::reveal_item,
                 commands::get_transfer_progress,
             ])
-            .events(collect_events![StateChanged, ErrorNotice, SuccessNotice]);
+            .events(collect_events![
+                StateChanged,
+                ErrorNotice,
+                SuccessNotice,
+                WindowVisibilityChanged,
+                TransfersChanged,
+            ]);
         export_bindings(&builder);
     }
 }
@@ -129,6 +138,7 @@ pub fn run() {
     let builder = Builder::<tauri::Wry>::new()
         .commands(collect_commands![
             commands::get_state,
+            commands::get_desktop_snapshot,
             commands::get_connected_devices,
             commands::get_active_transfers,
             commands::get_transfer_history,
@@ -136,6 +146,7 @@ pub fn run() {
             commands::create_note,
             commands::clear_transfer_history,
             commands::set_history_retention,
+            commands::set_low_memory_tray_minutes,
             commands::cancel_transfer,
             commands::pause_transfer,
             commands::resume_transfer,
@@ -152,7 +163,13 @@ pub fn run() {
             commands::reveal_item,
             commands::get_transfer_progress,
         ])
-        .events(collect_events![StateChanged, ErrorNotice, SuccessNotice]);
+        .events(collect_events![
+            StateChanged,
+            ErrorNotice,
+            SuccessNotice,
+            WindowVisibilityChanged,
+            TransfersChanged,
+        ]);
 
     // 调试构建时把命令/事件/类型导出为 TypeScript，前端据此获得类型安全封装。
     #[cfg(debug_assertions)]
@@ -160,9 +177,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.set_focus();
-            }
+            window::show_main_window(app);
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -174,11 +189,13 @@ pub fn run() {
             settings,
             host,
             version: VERSION.to_string(),
+            webview_release_generation: std::sync::atomic::AtomicU64::new(0),
         })
         .invoke_handler(builder.invoke_handler())
         .setup(move |app| {
             builder.mount_events(app);
             tray::create_tray(app)?;
+            runtime_events::spawn_transfer_events(app.handle().clone());
 
             // 启动时自动开启局域网服务（与 Go 版 `startup` 一致）
             let host = app.state::<Desktop>().host.clone();
@@ -200,7 +217,18 @@ pub fn run() {
             // 关闭窗口 → 最小化到托盘（局域网服务继续运行）
             WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
+                emit_window_visibility(window.app_handle(), false);
                 let _ = window.hide();
+                window::schedule_webview_release(window.app_handle());
+            }
+            // 标题栏最小化/还原：暂停或恢复前端轮询。
+            WindowEvent::Resized(_) => {
+                let visible =
+                    window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false);
+                emit_window_visibility(window.app_handle(), visible);
+            }
+            WindowEvent::Focused(true) => {
+                emit_window_visibility(window.app_handle(), true);
             }
             // 任务栏/窗口拖放文件 → 原位共享
             WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
@@ -208,6 +236,15 @@ pub fn run() {
             }
             _ => {}
         })
-        .run(tauri::generate_context!())
-        .expect("error while running PacketBoat desktop");
+        .build(tauri::generate_context!())
+        .expect("error while building PacketBoat desktop")
+        .run(|_app, event| {
+            // 低内存托盘模式会销毁最后一个窗口；仅显式退出（托盘“退出”/更新重启）才结束进程。
+            if let tauri::RunEvent::ExitRequested {
+                api, code: None, ..
+            } = event
+            {
+                api.prevent_exit();
+            }
+        });
 }

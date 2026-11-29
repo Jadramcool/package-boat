@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::Waker;
 use std::time::{Duration, Instant};
+use tokio::sync::watch;
 
 /// 传输方向。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,7 +95,6 @@ struct TaskState {
 const CANCEL_COOLDOWN: Duration = Duration::from_secs(20);
 
 /// 线程安全的多任务传输注册表。
-#[derive(Default)]
 pub struct TransferRegistry {
     tasks: Mutex<HashMap<String, TaskState>>,
     /// 用户主动取消的任务 id → 取消时间（冷却窗口）。
@@ -105,8 +105,10 @@ pub struct TransferRegistry {
     counted: Mutex<HashSet<String>>,
     /// 结束后的主机侧历史（可选；宿主启动时挂接）。
     history: Mutex<Option<Arc<TransferHistory>>>,
-    /// 任务栏进度用的序号，保证 snapshot 在无任务时也可读。
-    seq: AtomicU64,
+    /// 可见运行状态版本；每次传输/暂停状态变化时递增。
+    revision: AtomicU64,
+    /// 供宿主事件循环订阅的可等待版本通道。
+    revision_tx: watch::Sender<u64>,
 }
 
 /// 简单单槽跟踪器别名：旧调用点（测试 / 任务栏）仍可用。
@@ -117,9 +119,39 @@ const SPEED_WINDOW: Duration = Duration::from_millis(900);
 const STALE_AFTER: Duration = Duration::from_secs(60);
 static HISTORY_SEQ: AtomicU64 = AtomicU64::new(0);
 
+impl Default for TransferRegistry {
+    fn default() -> Self {
+        let (revision_tx, _) = watch::channel(0);
+        TransferRegistry {
+            tasks: Mutex::new(HashMap::new()),
+            cancelled: Mutex::new(HashMap::new()),
+            paused: Mutex::new(HashMap::new()),
+            counted: Mutex::new(HashSet::new()),
+            history: Mutex::new(None),
+            revision: AtomicU64::new(0),
+            revision_tx,
+        }
+    }
+}
+
 impl TransferRegistry {
     pub fn new() -> Arc<Self> {
         Arc::new(TransferRegistry::default())
+    }
+
+    fn mark_changed(&self) {
+        let revision = self.revision.fetch_add(1, Ordering::SeqCst) + 1;
+        self.revision_tx.send_replace(revision);
+    }
+
+    /// 当前可见运行状态版本。
+    pub fn revision(&self) -> u64 {
+        self.revision.load(Ordering::SeqCst)
+    }
+
+    /// 订阅版本变化；`changed()` 不会错过等待期间发生的更新。
+    pub fn subscribe(&self) -> watch::Receiver<u64> {
+        self.revision_tx.subscribe()
     }
 
     /// 挂接主机侧传输历史（任务结束/取消时写入）。
@@ -201,6 +233,8 @@ impl TransferRegistry {
             if !peer_ip.is_empty() && task.peer_ip.is_empty() {
                 task.peer_ip = peer_ip;
             }
+            drop(tasks);
+            self.mark_changed();
             return false;
         }
         // 冷却期内不重建任务：停止后浏览器 Range 重试不应让条目复活
@@ -230,7 +264,8 @@ impl TransferRegistry {
                 stream_failed: false,
             },
         );
-        self.seq.fetch_add(1, Ordering::Relaxed);
+        drop(tasks);
+        self.mark_changed();
         true
     }
 
@@ -280,7 +315,8 @@ impl TransferRegistry {
                 stream_failed: false,
             },
         );
-        self.seq.fetch_add(1, Ordering::Relaxed);
+        drop(tasks);
+        self.mark_changed();
         true
     }
 
@@ -317,7 +353,9 @@ impl TransferRegistry {
                 },
             );
         }
+        let mut changed = false;
         if let Some(task) = tasks.get_mut(id) {
+            changed = true;
             task.done = task.done.saturating_add(n);
             task.updated_at = Utc::now();
             task.window_bytes = task.window_bytes.saturating_add(n);
@@ -328,6 +366,10 @@ impl TransferRegistry {
                 task.window_bytes = 0;
                 task.window_start = Instant::now();
             }
+        }
+        drop(tasks);
+        if changed {
+            self.mark_changed();
         }
     }
 
@@ -344,6 +386,7 @@ impl TransferRegistry {
             tasks.remove(id)
         };
         let Some(task) = removed else { return };
+        self.mark_changed();
         let status = match task.total {
             Some(total) if total > 0 => {
                 if task.done >= total {
@@ -373,6 +416,7 @@ impl TransferRegistry {
             tasks.remove(id)
         };
         let Some(task) = removed else { return };
+        self.mark_changed();
         self.record_history_snapshot(
             &task.history_id,
             &task.name,
@@ -406,6 +450,7 @@ impl TransferRegistry {
         let completed = completed && !task.stream_failed;
         tasks.remove(id);
         drop(tasks);
+        self.mark_changed();
         if self.recently_cancelled(id) {
             return None;
         }
@@ -443,6 +488,7 @@ impl TransferRegistry {
             .expect("transfer registry poisoned")
             .insert(id.to_string(), Instant::now());
         if let Some(task) = removed {
+            self.mark_changed();
             self.record_history_snapshot(
                 &task.history_id,
                 &task.name,
@@ -486,11 +532,13 @@ impl TransferRegistry {
         if !exists {
             return false;
         }
-        self.paused
-            .lock()
-            .expect("transfer registry poisoned")
-            .entry(id.to_string())
-            .or_insert(None);
+        let mut paused = self.paused.lock().expect("transfer registry poisoned");
+        if paused.contains_key(id) {
+            return true;
+        }
+        paused.insert(id.to_string(), None);
+        drop(paused);
+        self.mark_changed();
         true
     }
 
@@ -503,6 +551,7 @@ impl TransferRegistry {
             .remove(id);
         match removed {
             Some(slot) => {
+                self.mark_changed();
                 if let Some(waker) = slot {
                     waker.wake();
                 }
@@ -539,6 +588,9 @@ impl TransferRegistry {
             .lock()
             .expect("transfer registry poisoned")
             .remove(id);
+        if waker.is_some() {
+            self.mark_changed();
+        }
         if let Some(Some(waker)) = waker {
             waker.wake();
         }
@@ -582,6 +634,9 @@ impl TransferRegistry {
                 .filter_map(|id| tasks.remove(&id))
                 .collect::<Vec<_>>()
         };
+        if !expired.is_empty() {
+            self.mark_changed();
+        }
         for task in expired {
             self.record_history_snapshot(
                 &task.history_id,
@@ -671,6 +726,48 @@ mod tests {
 
         tracker.finish();
         assert!(!tracker.snapshot().active);
+    }
+
+    #[test]
+    fn revision_notifies_visible_transfer_changes() {
+        let tracker = TransferRegistry::new();
+        let mut receiver = tracker.subscribe();
+        let initial = tracker.revision();
+        assert!(!receiver.has_changed().unwrap());
+
+        assert!(tracker.begin_task(
+            "revision-transfer",
+            "file.bin",
+            TransferKind::Download,
+            "192.168.1.2",
+            Some(100),
+        ));
+        assert!(tracker.revision() > initial);
+        assert!(receiver.has_changed().unwrap());
+        receiver.borrow_and_update();
+
+        let after_begin = tracker.revision();
+        tracker.add_to("revision-transfer", 50);
+        assert!(tracker.revision() > after_begin);
+        assert!(receiver.has_changed().unwrap());
+        receiver.borrow_and_update();
+
+        let after_progress = tracker.revision();
+        assert!(tracker.pause("revision-transfer"));
+        assert!(tracker.revision() > after_progress);
+        assert!(receiver.has_changed().unwrap());
+        receiver.borrow_and_update();
+
+        let after_pause = tracker.revision();
+        assert!(tracker.resume("revision-transfer"));
+        assert!(tracker.revision() > after_pause);
+        assert!(receiver.has_changed().unwrap());
+        receiver.borrow_and_update();
+
+        let after_resume = tracker.revision();
+        tracker.finish_task("revision-transfer");
+        assert!(tracker.revision() > after_resume);
+        assert!(receiver.has_changed().unwrap());
     }
 
     #[test]

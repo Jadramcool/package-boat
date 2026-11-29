@@ -6,7 +6,7 @@ import {
   LoaderCircle,
   X,
 } from "@lucide/vue";
-import { onMounted, onUnmounted, shallowRef } from "vue";
+import { onMounted, onUnmounted, shallowRef, watch } from "vue";
 import ConnectionSettings from "@/components/ConnectionSettings.vue";
 import ConnectedDevices from "@/components/ConnectedDevices.vue";
 import ActiveTransfers from "@/components/ActiveTransfers.vue";
@@ -22,10 +22,19 @@ import { useUpdater } from "@/composables/useUpdater";
 
 const desktop = useDesktopHost();
 const updater = useUpdater();
-const noteDialogOpen = shallowRef(false)
-const noteTitle = shallowRef('')
-const noteContent = shallowRef('')
+const noteDraftTitleKey = 'packetboat:note-draft-title'
+const noteDraftContentKey = 'packetboat:note-draft-content'
+const noteDraftOpenKey = 'packetboat:note-draft-open'
+const startupUpdateCheckDelayMs = 5_000
+const noteTitle = shallowRef(loadLocalValue(noteDraftTitleKey))
+const noteContent = shallowRef(loadLocalValue(noteDraftContentKey))
+const noteDialogOpen = shallowRef(
+  loadLocalValue(noteDraftOpenKey) === 'true' && Boolean(noteTitle.value || noteContent.value),
+)
 const noteError = shallowRef('')
+let startupUpdateTimer: number | undefined
+
+watch([noteTitle, noteContent, noteDialogOpen], persistNoteDraft)
 
 function openNoteDialog(): void {
   noteError.value = ''
@@ -48,6 +57,33 @@ async function submitNote(title: string, content: string): Promise<void> {
   noteTitle.value = ''
   noteContent.value = ''
   noteDialogOpen.value = false
+}
+
+function loadLocalValue(key: string): string {
+  try {
+    return window.localStorage.getItem(key) ?? ''
+  }
+  catch {
+    return ''
+  }
+}
+
+function persistNoteDraft(): void {
+  try {
+    const hasDraft = Boolean(noteTitle.value || noteContent.value)
+    if (!hasDraft) {
+      window.localStorage.removeItem(noteDraftTitleKey)
+      window.localStorage.removeItem(noteDraftContentKey)
+      window.localStorage.removeItem(noteDraftOpenKey)
+      return
+    }
+    window.localStorage.setItem(noteDraftTitleKey, noteTitle.value)
+    window.localStorage.setItem(noteDraftContentKey, noteContent.value)
+    window.localStorage.setItem(noteDraftOpenKey, String(noteDialogOpen.value))
+  }
+  catch {
+    // localStorage 不可用时保持当前会话行为，不阻塞文本投递。
+  }
 }
 
 function formatUpdateDate(value: string): string {
@@ -94,10 +130,14 @@ function unlockPageScroll(): void {
 onMounted(() => {
   lockPageScroll();
   desktop.initialize();
-  updater.checkForUpdate();
+  startupUpdateTimer = window.setTimeout(() => {
+    if (updater.status.value === 'idle')
+      void updater.checkForUpdate();
+  }, startupUpdateCheckDelayMs);
 });
 
 onUnmounted(() => {
+  window.clearTimeout(startupUpdateTimer);
   unlockPageScroll();
 });
 </script>
@@ -225,12 +265,13 @@ onUnmounted(() => {
               :running="desktop.state.value.host.running" />
             <StorageSettings
               :settings="desktop.state.value.settings"
-              :busy="desktop.busy.value === 'directory' || desktop.busy.value === 'history-retention'"
+              :busy="desktop.busy.value === 'directory' || desktop.busy.value === 'history-retention' || desktop.busy.value === 'low-memory-tray'"
               :rescanning-inbox="desktop.busy.value === 'rescan-inbox'"
               @choose-directory="desktop.chooseReceiveDirectory"
               @toggle-share-receive-dir="desktop.setShareReceiveDirEnabled"
               @rescan-receive-dir="desktop.rescanReceiveDirectory"
-              @set-history-retention="desktop.setHistoryRetention" />
+              @set-history-retention="desktop.setHistoryRetention"
+              @set-low-memory-tray-minutes="desktop.setLowMemoryTrayMinutes" />
           </aside>
         </div>
       </main>

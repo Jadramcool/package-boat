@@ -2,6 +2,24 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)。
 
+## [Unreleased]
+
+## [0.5.3] - 2026-11-29
+
+### Added
+
+- **低内存托盘模式**：隐藏后默认等待 10 分钟释放 WebView（可在 0/1/5/10/30 分钟间配置），保留 Rust 服务与托盘；再次打开自动重建窗口。未提交的文本草稿会持久化，避免 WebView 重建导致丢失。
+- 新增桌面端资源审计脚本 `pnpm run audit:desktop`，支持多轮隐藏/恢复验证和长时间 soak 模式。
+- 新增 5000 条目目录规模测试、Catalog 版本测试与传输事件通道测试。
+
+### Changed
+
+- 桌面端运行时轮询合并为单个快照命令，历史数据按需附带；空闲设备/历史刷新降为 2s，完整 Catalog 仅在版本变化或状态事件时拉取。
+- 活跃传输改为 Rust 版本通道推送合并事件，前端不再以 500ms 轮询进度；窗口隐藏或销毁时不推送。
+- 主窗口隐藏到托盘或最小化后暂停前端轮询，恢复显示后立即刷新状态、设备和传输快照。
+- 文件监听 tick 从 100ms 放宽到 200ms，在保持同等去抖延迟的同时减少空闲唤醒。
+- 启动更新检查延后到首屏完成 5 秒后，避免与初始化争抢网络和 CPU。
+
 ## [0.5.2] - 2026-11-26
 
 ### Added
@@ -147,7 +165,8 @@
 
 - 移除独立命令行服务端（`packetboat` CLI），仅保留 Windows 桌面端。
 
-[Unreleased]: https://github.com/Jadramcool/package-boat/compare/v0.5.2...HEAD
+[Unreleased]: https://github.com/Jadramcool/package-boat/compare/v0.5.3...HEAD
+[0.5.3]: https://github.com/Jadramcool/package-boat/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/Jadramcool/package-boat/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/Jadramcool/package-boat/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/Jadramcool/package-boat/compare/v0.4.0...v0.5.0

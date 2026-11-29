@@ -14,7 +14,7 @@ use tracing::{debug, warn};
 const DEBOUNCE: Duration = Duration::from_millis(200);
 const WATCH_RESYNC: Duration = Duration::from_secs(5);
 const FULL_REFRESH: Duration = Duration::from_secs(60);
-const TICK: Duration = Duration::from_millis(100);
+const TICK: Duration = Duration::from_millis(200);
 const FILES_CHANGED: &str = r#"{"type":"files_changed"}"#;
 
 /// 启动目录表监听任务；token 取消后退出。

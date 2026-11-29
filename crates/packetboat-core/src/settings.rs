@@ -34,6 +34,10 @@ pub struct Settings {
     #[serde(default = "default_history_retention_days")]
     #[cfg_attr(feature = "specta", specta(type = u32))]
     pub history_retention_days: i64,
+    /// 隐藏到托盘后释放 WebView 的等待分钟数；0 = 保持 WebView 常驻。
+    #[serde(default = "default_low_memory_tray_minutes")]
+    #[cfg_attr(feature = "specta", specta(type = u32))]
+    pub low_memory_tray_minutes: i64,
 }
 
 /// 配对码开关默认值：默认开启（与历史行为一致）。
@@ -44,6 +48,11 @@ fn default_require_pairing() -> bool {
 /// 传输历史默认保留天数。
 fn default_history_retention_days() -> i64 {
     7
+}
+
+/// 隐藏后释放 WebView 的默认等待分钟数。
+fn default_low_memory_tray_minutes() -> i64 {
+    10
 }
 
 /// 缺省端口（与 Go 版默认一致）。
@@ -78,6 +87,7 @@ impl Settings {
             require_pairing: true,
             share_receive_dir: false,
             history_retention_days: default_history_retention_days(),
+            low_memory_tray_minutes: default_low_memory_tray_minutes(),
         }
     }
 }
@@ -175,6 +185,23 @@ impl Store {
         }
     }
 
+    /// 更新隐藏后释放 WebView 的等待分钟数（0–60；0 关闭）。
+    pub fn set_low_memory_tray_minutes(&self, minutes: i64) -> Result<Settings, String> {
+        if !(0..=60).contains(&minutes) {
+            return Err("低内存托盘等待时间需在 0–60 分钟之间".to_string());
+        }
+        let mut guard = self.inner.write().expect("settings lock poisoned");
+        let previous = guard.clone();
+        guard.low_memory_tray_minutes = minutes;
+        match self.save_locked(&guard) {
+            Ok(()) => Ok(guard.clone()),
+            Err(err) => {
+                *guard = previous;
+                Err(err)
+            }
+        }
+    }
+
     /// 更新传输历史保留天数（0–365；0 关闭历史）。
     pub fn set_history_retention_days(&self, days: i64) -> Result<Settings, String> {
         if !(0..=365).contains(&days) {
@@ -216,6 +243,9 @@ fn apply_fallbacks(settings: &mut Settings, defaults: &Settings) {
     }
     if !(0..=365).contains(&settings.history_retention_days) {
         settings.history_retention_days = defaults.history_retention_days;
+    }
+    if !(0..=60).contains(&settings.low_memory_tray_minutes) {
+        settings.low_memory_tray_minutes = defaults.low_memory_tray_minutes;
     }
 }
 
@@ -265,6 +295,7 @@ mod tests {
             require_pairing: true,
             share_receive_dir: false,
             history_retention_days: 7,
+            low_memory_tray_minutes: 10,
         }
     }
 
@@ -281,12 +312,15 @@ mod tests {
         let receive = dir.join("incoming");
         store.set_receive_dir(receive.to_str().unwrap()).unwrap();
         assert!(receive.exists());
+        store.set_low_memory_tray_minutes(5).unwrap();
+        assert!(store.set_low_memory_tray_minutes(61).is_err());
 
         let reloaded = Store::open(path, test_settings()).unwrap();
         assert_eq!(
             reloaded.get().receive_dir,
             receive.to_str().unwrap().replace('/', "\\")
         );
+        assert_eq!(reloaded.get().low_memory_tray_minutes, 5);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -328,6 +362,7 @@ mod tests {
                 require_pairing: true,
                 share_receive_dir: false,
                 history_retention_days: 7,
+                low_memory_tray_minutes: 10,
             },
         )
         .unwrap();
@@ -347,6 +382,7 @@ mod tests {
             require_pairing: true,
             share_receive_dir: false,
             history_retention_days: 7,
+            low_memory_tray_minutes: 10,
         };
         apply_fallbacks(&mut settings, &defaults);
         assert_eq!(settings.port, 0);
@@ -369,6 +405,7 @@ mod tests {
         .unwrap();
         let store = Store::open(path, test_settings()).unwrap();
         assert!(store.get().require_pairing);
+        assert_eq!(store.get().low_memory_tray_minutes, 10);
 
         // 显式关闭后落盘并可重载
         let store = store.set_require_pairing(false).unwrap();

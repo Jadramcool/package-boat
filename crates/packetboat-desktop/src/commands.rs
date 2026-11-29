@@ -6,16 +6,44 @@ use crate::state::{
     build_state, emit_error, emit_notice, emit_state_changed, Desktop, StatePayload,
 };
 use packetboat_core::catalog::Item;
+use packetboat_core::history::HistoryEntry;
 use packetboat_core::progress::{ActiveTransfer, TransferProgress};
 use packetboat_core::settings::Settings;
+use serde::Serialize;
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
+
+/// 桌面端运行时快照：一次 IPC 返回轮询所需的小体积数据。
+/// 历史列表体积可能较大，仅在调用方明确需要时返回。
+#[derive(Debug, Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub struct DesktopSnapshot {
+    #[specta(type = u32)]
+    pub catalog_revision: u64,
+    pub devices: Vec<packetboat_core::auth::ConnectedDevice>,
+    pub transfers: Vec<ActiveTransfer>,
+    pub history: Option<Vec<HistoryEntry>>,
+    pub progress: TransferProgress,
+}
 
 #[tauri::command]
 #[specta::specta]
 pub fn get_state(state: State<'_, Desktop>) -> StatePayload {
     build_state(&state)
+}
+
+/// 一次 IPC 获取设备、活跃传输、任务栏进度；历史可按需附带。
+#[tauri::command]
+#[specta::specta]
+pub fn get_desktop_snapshot(state: State<'_, Desktop>, include_history: bool) -> DesktopSnapshot {
+    DesktopSnapshot {
+        catalog_revision: state.catalog.revision(),
+        devices: state.host.connected_devices(),
+        transfers: state.host.active_transfers(),
+        history: include_history.then(|| state.host.transfer_history()),
+        progress: state.host.progress().snapshot(),
+    }
 }
 
 /// 当前已连接/已配对设备（服务未运行时返回空列表）。
@@ -329,6 +357,22 @@ pub fn clear_transfer_history(app: AppHandle, state: State<'_, Desktop>) -> Resu
             Err(err.into())
         }
     }
+}
+
+/// 更新隐藏到托盘后释放 WebView 的等待时间；0 表示保持常驻。
+#[tauri::command]
+#[specta::specta]
+pub fn set_low_memory_tray_minutes(
+    app: AppHandle,
+    state: State<'_, Desktop>,
+    minutes: u32,
+) -> Result<Settings, AppError> {
+    let updated = state
+        .settings
+        .set_low_memory_tray_minutes(i64::from(minutes))
+        .inspect_err(|err| emit_error(&app, err))?;
+    emit_state_changed(&app);
+    Ok(updated)
 }
 
 /// 更新传输历史保留天数（0–365；0 关闭并清空）。无需重启服务。

@@ -13,6 +13,7 @@ use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, RwLock};
 use std::time::{Duration, Instant};
 
@@ -86,6 +87,8 @@ pub struct Catalog {
     hidden_inbox: RwLock<HashSet<String>>,
     /// 下载次数（规范化路径 key → 次数），随 catalog.json 持久化。
     download_counts: RwLock<HashMap<String, u32>>,
+    /// 对外可见状态的单调序号；前端据此决定是否重新拉取完整条目列表。
+    revision: AtomicU64,
 }
 
 impl Catalog {
@@ -98,6 +101,7 @@ impl Catalog {
             inbox_dir: RwLock::new(None),
             hidden_inbox: RwLock::new(HashSet::new()),
             download_counts: RwLock::new(HashMap::new()),
+            revision: AtomicU64::new(1),
         };
         if !catalog.path.as_os_str().is_empty() {
             catalog.load()?;
@@ -110,6 +114,7 @@ impl Catalog {
     pub fn set_inbox_dir(&self, dir: Option<PathBuf>) {
         *self.inbox_dir.write().expect("inbox lock poisoned") = dir;
         self.invalidate_list_cache();
+        self.bump_revision();
     }
 
     /// 重新扫描接收目录：清空该目录下的隐藏名单，把此前「移出清单」的本地文件加回来。
@@ -121,6 +126,9 @@ impl Catalog {
             None => self.clear_all_hidden_inbox(),
         };
         self.invalidate_list_cache();
+        if removed > 0 {
+            self.bump_revision();
+        }
         Ok(removed)
     }
 
@@ -215,6 +223,16 @@ impl Catalog {
         *self.list_cache.lock().expect("list cache poisoned") = None;
     }
 
+    /// 标记对外条目/下载次数发生变化。
+    fn bump_revision(&self) {
+        self.revision.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// 当前目录表版本；只在真实可见状态变化时递增。
+    pub fn revision(&self) -> u64 {
+        self.revision.load(Ordering::Relaxed)
+    }
+
     /// 原位共享：验证并追加多个源文件路径。任一文件无效则整体失败，不做任何修改。
     pub fn add_linked(&self, paths: &[String]) -> Result<Vec<Item>, String> {
         if paths.is_empty() {
@@ -276,6 +294,7 @@ impl Catalog {
                 return Err(err);
             }
             self.invalidate_list_cache();
+            self.bump_revision();
         }
         Ok(added)
     }
@@ -336,6 +355,7 @@ impl Catalog {
             return Err(err);
         }
         self.invalidate_list_cache();
+        self.bump_revision();
         Ok(item)
     }
 
@@ -396,6 +416,8 @@ impl Catalog {
         let mut cache = self.list_cache.lock().expect("list cache poisoned");
         let Some((_, items)) = cache.as_mut() else {
             // 无缓存时下次 list 会全量重建，这里只需让调用方知道应广播。
+            drop(cache);
+            self.bump_revision();
             return true;
         };
         let mut changed_any = false;
@@ -422,6 +444,10 @@ impl Catalog {
         if changed_any {
             apply_download_counts(items, &self.download_counts_snapshot());
             *cache = Some((Instant::now(), items.clone()));
+        }
+        drop(cache);
+        if changed_any {
+            self.bump_revision();
         }
         changed_any
     }
@@ -460,6 +486,7 @@ impl Catalog {
                 apply_download_counts(cached, &counts_snapshot);
             }
         }
+        self.bump_revision();
         Some(next)
     }
 
@@ -488,6 +515,7 @@ impl Catalog {
     /// 强制下次 `list` 全量重建（周期性兜底或监听失败时）。
     pub fn mark_list_stale(&self) {
         self.invalidate_list_cache();
+        self.bump_revision();
     }
 
     /// 需要非递归监听的根目录：每个条目的父目录；文件夹条目额外监听自身。
@@ -584,6 +612,7 @@ impl Catalog {
                     resolve_inbox_item(id, &dir).ok_or_else(|| "条目不存在".to_string())?;
                 self.hide_inbox_path(&item.local_path)?;
                 self.invalidate_list_cache();
+                self.bump_revision();
                 return Ok(item);
             }
         }
@@ -621,6 +650,7 @@ impl Catalog {
             return Err(err);
         }
         self.invalidate_list_cache();
+        self.bump_revision();
         Ok(self.inject_download_count(removed))
     }
 
@@ -690,6 +720,7 @@ impl Catalog {
         drop(hidden);
         drop(guard);
         self.invalidate_list_cache();
+        self.bump_revision();
         Ok(cleared)
     }
 
@@ -1356,6 +1387,69 @@ mod tests {
             .find(|item| item.name == "local.txt")
             .unwrap();
         assert_eq!(listed.download_count, 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn revision_tracks_visible_changes() {
+        let root = temp_dir("catalog-revision");
+        let file = root.join("revision.txt");
+        std::fs::write(&file, b"payload").unwrap();
+        let catalog = Catalog::open(PathBuf::new()).unwrap();
+        let initial = catalog.revision();
+        let added = catalog
+            .add_linked(&[file.to_string_lossy().into_owned()])
+            .unwrap();
+        let after_add = catalog.revision();
+        assert!(after_add > initial);
+
+        let _ = catalog.list();
+        assert_eq!(catalog.revision(), after_add, "读取列表不应伪装成状态变化");
+
+        assert_eq!(catalog.record_download(&added[0].id), Some(1));
+        let after_download = catalog.revision();
+        assert!(after_download > after_add);
+
+        catalog.remove(&added[0].id).unwrap();
+        assert!(catalog.revision() > after_download);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn large_catalog_list_and_serialization_are_stable() {
+        let root = temp_dir("catalog-scale");
+        let file = root.join("shared.txt");
+        std::fs::write(&file, b"payload").unwrap();
+        let catalog = Catalog::open(PathBuf::new()).unwrap();
+        let now = Utc::now();
+        {
+            let mut items = catalog.inner.write().expect("catalog lock poisoned");
+            items.reserve(5_000);
+            for index in 0..5_000 {
+                items.push(Item {
+                    id: format!("scale-{index}"),
+                    name: format!("shared-{index}.txt"),
+                    source_type: SourceType::Linked,
+                    local_path: file.to_string_lossy().into_owned(),
+                    size: 7,
+                    modified_at: now,
+                    added_at: now,
+                    available: true,
+                    is_dir: false,
+                    is_note: false,
+                    download_count: 0,
+                });
+            }
+        }
+        catalog.bump_revision();
+        let revision = catalog.revision();
+        let started = Instant::now();
+        let items = catalog.list();
+        assert_eq!(items.len(), 5_000);
+        let encoded = serde_json::to_vec(&items).unwrap();
+        assert!(encoded.len() > 100_000);
+        assert_eq!(catalog.revision(), revision);
+        assert!(started.elapsed() < Duration::from_secs(10));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

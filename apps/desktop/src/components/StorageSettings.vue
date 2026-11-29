@@ -14,6 +14,7 @@ const emit = defineEmits<{
   toggleShareReceiveDir: [enabled: boolean]
   rescanReceiveDir: []
   setHistoryRetention: [days: number]
+  setLowMemoryTrayMinutes: [minutes: number]
 }>()
 
 function handleShareReceiveDirChange(event: Event) {
@@ -24,6 +25,12 @@ const retentionOptions = [0, 1, 3, 7, 14, 30, 90]
 
 function handleRetentionChange(event: Event) {
   emit('setHistoryRetention', Number((event.target as HTMLSelectElement).value))
+}
+
+const lowMemoryTrayOptions = [0, 1, 5, 10, 30]
+
+function handleLowMemoryTrayChange(event: Event) {
+  emit('setLowMemoryTrayMinutes', Number((event.target as HTMLSelectElement).value))
 }
 </script>
 
@@ -101,6 +108,26 @@ function handleRetentionChange(event: Event) {
         {{ (props.settings.history_retention_days ?? 7) === 0
           ? '关闭后不再记录，且会清空已有历史。'
           : '主机侧历史，桌面与浏览器共用；到期自动清理。' }}
+      </p>
+    </div>
+
+    <div class="retention">
+      <label class="retention-label" for="low-memory-tray">低内存托盘</label>
+      <select
+        id="low-memory-tray"
+        class="retention-select"
+        :value="props.settings.low_memory_tray_minutes ?? 10"
+        :disabled="props.busy"
+        @change="handleLowMemoryTrayChange"
+      >
+        <option v-for="minutes in lowMemoryTrayOptions" :key="minutes" :value="minutes">
+          {{ minutes === 0 ? '关闭' : `${minutes} 分钟后释放` }}
+        </option>
+      </select>
+      <p class="retention-hint">
+        {{ (props.settings.low_memory_tray_minutes ?? 10) === 0
+          ? '窗口隐藏后继续保留 WebView，恢复最快。'
+          : '隐藏后释放 WebView 内存；再次打开会重新加载界面，未提交文本会自动保存。' }}
       </p>
     </div>
 

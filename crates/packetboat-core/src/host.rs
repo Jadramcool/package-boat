@@ -368,6 +368,7 @@ mod tests {
                     require_pairing: true,
                     share_receive_dir: false,
                     history_retention_days: 7,
+                    low_memory_tray_minutes: 10,
                 },
             )
             .unwrap(),
@@ -423,6 +424,7 @@ mod tests {
                     require_pairing: true,
                     share_receive_dir: false,
                     history_retention_days: 7,
+                    low_memory_tray_minutes: 10,
                 },
             )
             .unwrap(),
@@ -463,6 +465,7 @@ mod tests {
                     require_pairing: true,
                     share_receive_dir: false,
                     history_retention_days: 7,
+                    low_memory_tray_minutes: 10,
                 },
             )
             .unwrap(),
@@ -511,6 +514,7 @@ mod tests {
                     require_pairing: true,
                     share_receive_dir: false,
                     history_retention_days: 7,
+                    low_memory_tray_minutes: 10,
                 },
             )
             .unwrap(),

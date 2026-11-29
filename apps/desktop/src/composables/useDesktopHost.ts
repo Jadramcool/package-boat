@@ -13,27 +13,27 @@ import {
   chooseReceiveDirectory as chooseReceiveDirectoryCommand,
   createNote as createNoteCommand,
   events,
-  getActiveTransfers,
-  getConnectedDevices,
+  getDesktopSnapshot,
   getNoteContent,
   getState,
-  getTransferHistory,
-  getTransferProgress,
   pauseTransfer as pauseTransferCommand,
   refreshAccessCode as refreshAccessCodeCommand,
   rescanReceiveDir as rescanReceiveDirCommand,
   resumeTransfer as resumeTransferCommand,
   revealItem as revealItemCommand,
   setHistoryRetention as setHistoryRetentionCommand,
+  setLowMemoryTrayMinutes as setLowMemoryTrayMinutesCommand,
   setRequirePairing as setRequirePairingCommand,
   setShareReceiveDir as setShareReceiveDirCommand,
   toggleServer as toggleServerCommand,
   unshare as unshareCommand,
 } from '@/api'
-import type { DesktopDevice, DesktopHistoryEntry, DesktopState, DesktopTransfer, LocalAddress } from '@/types'
+import type { DesktopDevice, DesktopHistoryEntry, DesktopState, DesktopTransfer, LocalAddress, TransferProgress } from '@/types'
 
 const autoPairPreferenceKey = 'packetboat:auto-pair-by-qr'
 const alwaysOnTopPreferenceKey = 'packetboat:always-on-top'
+const snapshotPollMs = 2_000
+const historyPollMs = 2_000
 
 /** 地址列表兜底：老版本后端只给 `urls`，没有 `addresses` 元信息。 */
 function addressMetaOf(state: DesktopState | null): readonly LocalAddress[] {
@@ -55,9 +55,9 @@ function addressMetaOf(state: DesktopState | null): readonly LocalAddress[] {
 
 export function useDesktopHost() {
   const state = shallowRef<DesktopState | null>(null)
-  /** 已连接设备：独立轮询，保证关闭网页后能及时从列表消失。 */
+  /** 已连接设备：随统一运行时快照刷新，保证关闭网页后能及时从列表消失。 */
   const devices = shallowRef<readonly DesktopDevice[]>([])
-  /** 活跃传输任务：约 1 秒刷新，便于观察进度与速度。 */
+  /** 活跃传输任务：有传输时 500ms 刷新，空闲时随快照降到 2s。 */
   const transfers = shallowRef<readonly DesktopTransfer[]>([])
   /** 主机侧传输历史（新到旧）。 */
   const history = shallowRef<readonly DesktopHistoryEntry[]>([])
@@ -73,37 +73,72 @@ export function useDesktopHost() {
   let cancelStateEvent: UnlistenFn | undefined
   let cancelErrorEvent: UnlistenFn | undefined
   let cancelNoticeEvent: UnlistenFn | undefined
+  let cancelWindowVisibilityEvent: UnlistenFn | undefined
+  let cancelTransfersEvent: UnlistenFn | undefined
   let cancelDragDrop: UnlistenFn | undefined
+  let visibilityChangeHandler: (() => void) | undefined
   let copyTimer = 0
   let noticeTimer = 0
-  let progressTimer = 0
-  let pollTimer = 0
-  let stateTimer = 0
+  let snapshotTimer = 0
+  let snapshotInFlight = false
+  let stateRefreshInFlight = false
+  let stateRefreshQueued = false
+  let pollingActive = false
+  let nativeWindowVisible = true
+  let documentVisible = typeof document === 'undefined' || document.visibilityState !== 'hidden'
+  let refreshPending = false
+  let taskbarProgressSet = false
+  let lastHistorySyncAt = 0
+  let lastCatalogRevision = -1
 
-  async function syncDevices() {
+  async function syncRuntimeSnapshot(includeHistory = false) {
+    if (snapshotInFlight)
+      return
+    snapshotInFlight = true
     try {
-      devices.value = await getConnectedDevices()
+      const snapshot = await getDesktopSnapshot(includeHistory)
+      devices.value = snapshot.devices
+      transfers.value = snapshot.transfers
+      if (snapshot.history) {
+        history.value = snapshot.history
+        lastHistorySyncAt = Date.now()
+      }
+      if (snapshot.catalog_revision !== lastCatalogRevision)
+        void refresh().catch(() => {})
+      await syncTaskbarProgress(snapshot.progress)
     }
     catch {
       // 服务未运行或瞬时失败时保留上一次快照
     }
-  }
-
-  async function syncTransfers() {
-    try {
-      transfers.value = await getActiveTransfers()
-    }
-    catch {
-      // 服务未运行时保留上一次快照
+    finally {
+      snapshotInFlight = false
     }
   }
 
-  async function syncHistory() {
+  async function syncTaskbarProgress(progress: TransferProgress) {
     try {
-      history.value = await getTransferHistory()
+      if (!progress.active) {
+        if (!taskbarProgressSet)
+          return
+        await getCurrentWindow().setProgressBar({ status: ProgressBarStatus.None })
+        taskbarProgressSet = false
+        return
+      }
+      if (progress.total && progress.total > 0) {
+        // Windows 任务栏进度值范围为 0-100（SetProgressValue 的 nCompleted）
+        const percent = Math.min(100, Math.round((progress.done / progress.total) * 100))
+        await getCurrentWindow().setProgressBar({
+          status: ProgressBarStatus.Normal,
+          progress: percent,
+        })
+      }
+      else {
+        await getCurrentWindow().setProgressBar({ status: ProgressBarStatus.Indeterminate })
+      }
+      taskbarProgressSet = true
     }
     catch {
-      // 服务未运行时保留上一次快照
+      // 窗口隐藏或关闭过程中可能失败，下一轮快照会重试
     }
   }
 
@@ -118,7 +153,7 @@ export function useDesktopHost() {
       errorMessage.value = messageFrom(error)
     }
     finally {
-      await syncTransfers()
+      await syncRuntimeSnapshot(true)
     }
   }
 
@@ -130,7 +165,7 @@ export function useDesktopHost() {
       errorMessage.value = messageFrom(error)
     }
     finally {
-      await syncTransfers()
+      await syncRuntimeSnapshot(true)
     }
   }
 
@@ -142,19 +177,90 @@ export function useDesktopHost() {
       errorMessage.value = messageFrom(error)
     }
     finally {
-      await syncTransfers()
+      await syncRuntimeSnapshot(true)
     }
   }
 
   async function refresh() {
-    state.value = await getState()
+    if (stateRefreshInFlight) {
+      stateRefreshQueued = true
+      return
+    }
+    stateRefreshInFlight = true
+    try {
+      do {
+        stateRefreshQueued = false
+        const next = await getState()
+        state.value = next
+        lastCatalogRevision = next.catalog_revision
+      } while (stateRefreshQueued)
+    }
+    finally {
+      stateRefreshInFlight = false
+    }
+  }
+
+  function clearPollingTimers() {
+    window.clearTimeout(snapshotTimer)
+    snapshotTimer = 0
+  }
+
+  function scheduleSnapshot(delay: number) {
+    window.clearTimeout(snapshotTimer)
+    snapshotTimer = 0
+    if (!pollingActive)
+      return
+    snapshotTimer = window.setTimeout(() => {
+      snapshotTimer = 0
+      if (!pollingActive)
+        return
+      const includeHistory = Date.now() - lastHistorySyncAt >= historyPollMs
+      void syncRuntimeSnapshot(includeHistory).finally(() => {
+        if (pollingActive)
+          scheduleSnapshot(snapshotPollMs)
+      })
+    }, delay)
+  }
+
+  function refreshRuntimeNow() {
+    refreshPending = false
+    void refresh().catch(() => {})
+    void syncRuntimeSnapshot(true)
+  }
+
+  function updatePollingState(refreshImmediately = false) {
+    const nextActive = !loading.value && nativeWindowVisible && documentVisible
+    if (nextActive === pollingActive)
+      return
+
+    pollingActive = nextActive
+    clearPollingTimers()
+    if (!pollingActive) {
+      refreshPending = true
+      return
+    }
+
+    if (refreshImmediately || refreshPending) {
+      refreshPending = false
+      void refresh().catch(() => {})
+      scheduleSnapshot(0)
+    }
+    else {
+      scheduleSnapshot(snapshotPollMs)
+    }
+  }
+
+  function requestRuntimeRefresh() {
+    if (!pollingActive) {
+      refreshPending = true
+      return
+    }
+    refreshRuntimeNow()
   }
 
   const linkedCount = computed(() => state.value?.items.filter(item => item.source_type === 'linked').length ?? 0)
   const receivedCount = computed(() => state.value?.items.filter(item => item.source_type === 'received').length ?? 0)
   const inboxCount = computed(() => state.value?.items.filter(item => item.source_type === 'inbox').length ?? 0)
-  /** 已连接设备（来自专用轮询；服务未运行时为空）。 */
-
   /** 候选地址（带可达性元信息），已由后端按可达性排序。 */
   const addresses = computed<readonly LocalAddress[]>(() => addressMetaOf(state.value))
   /** 首选地址：可达性最高的一条（tier 最小，后端已排好序）。 */
@@ -203,41 +309,38 @@ export function useDesktopHost() {
     loading.value = true
     // 窗口置顶校准：与本地偏好对齐（失败时保留偏好值，不阻塞启动）
     void syncAlwaysOnTop()
-    // 任务栏进度轮询：独立启动，确保即使事件监听失败也不会停摆
-    progressTimer = window.setInterval(() => void syncTaskbarProgress(), 500)
-    // 设备列表每 2 秒刷新：页面关闭后 SSE 断开，应在数秒内从列表移除
-    pollTimer = window.setInterval(() => {
-      if (!loading.value) {
-        void syncDevices()
-        void syncTransfers()
-        void syncHistory()
-      }
-    }, 1000)
+
+    visibilityChangeHandler = () => {
+      documentVisible = document.visibilityState !== 'hidden'
+      updatePollingState(true)
+    }
+    document.addEventListener('visibilitychange', visibilityChangeHandler)
+
     try {
-      await refresh()
-      await syncDevices()
-      await syncTransfers()
-      await syncHistory()
-      // 状态事件 + 轻量轮询：下载次数等不总会触发 Tauri 事件
-      stateTimer = window.setInterval(() => {
-        if (!loading.value)
-          void refresh()
-      }, 5000)
       // tauri-specta 类型安全事件：事件名与载荷由 Rust 侧 bindings 同步
       cancelStateEvent = await events.stateChanged.listen(() => {
-        void refresh()
-        void syncDevices()
-        void syncTransfers()
-        void syncHistory()
+        requestRuntimeRefresh()
       })
       cancelErrorEvent = await events.errorNotice.listen((event) => {
         errorMessage.value = typeof event.payload === 'string' ? event.payload : '服务端发生错误，请查看日志'
-        void refresh()
+        requestRuntimeRefresh()
       })
       cancelNoticeEvent = await events.successNotice.listen((event) => {
         noticeMessage.value = typeof event.payload === 'string' ? event.payload : ''
         window.clearTimeout(noticeTimer)
         noticeTimer = window.setTimeout(() => noticeMessage.value = '', 3200)
+      })
+      cancelWindowVisibilityEvent = await events.windowVisibilityChanged.listen((event) => {
+        nativeWindowVisible = event.payload
+        updatePollingState(true)
+      })
+      cancelTransfersEvent = await events.transfersChanged.listen((event) => {
+        const nextIds = new Set(event.payload.transfers.map(item => item.id))
+        const finished = transfers.value.some(item => !nextIds.has(item.id))
+        transfers.value = event.payload.transfers
+        void syncTaskbarProgress(event.payload.progress)
+        if (finished)
+          void syncRuntimeSnapshot(true)
       })
       cancelDragDrop = await getCurrentWebview().onDragDropEvent((event) => {
         if (event.payload.type === 'drop') {
@@ -252,36 +355,18 @@ export function useDesktopHost() {
           dragActive.value = false
         }
       })
+
+      await Promise.all([
+        refresh(),
+        syncRuntimeSnapshot(true),
+      ])
     }
     catch (error) {
       errorMessage.value = messageFrom(error)
     }
     finally {
       loading.value = false
-    }
-  }
-
-  async function syncTaskbarProgress() {
-    try {
-      const progress = await getTransferProgress()
-      if (!progress.active) {
-        await getCurrentWindow().setProgressBar({ status: ProgressBarStatus.None })
-        return
-      }
-      if (progress.total && progress.total > 0) {
-        // Windows 任务栏进度值范围为 0-100（SetProgressValue 的 nCompleted）
-        const percent = Math.min(100, Math.round((progress.done / progress.total) * 100))
-        await getCurrentWindow().setProgressBar({
-          status: ProgressBarStatus.Normal,
-          progress: percent,
-        })
-      }
-      else {
-        await getCurrentWindow().setProgressBar({ status: ProgressBarStatus.Indeterminate })
-      }
-    }
-    catch {
-      // 轮询失败忽略（窗口可能已关闭）
+      updatePollingState(false)
     }
   }
 
@@ -373,15 +458,20 @@ export function useDesktopHost() {
       return
     await perform('clear-history', async () => {
       const cleared = await clearTransferHistoryCommand()
-      await syncHistory()
+      await syncRuntimeSnapshot(true)
       showNotice(`已清空 ${cleared} 条传输历史`)
     })
+  }
+
+  /** 更新隐藏到托盘后释放 WebView 的等待分钟数；0 保持常驻。 */
+  async function setLowMemoryTrayMinutes(minutes: number) {
+    await perform('low-memory-tray', () => setLowMemoryTrayMinutesCommand(minutes))
   }
 
   /** 更新传输历史保留天数（0 关闭并清空）。 */
   async function setHistoryRetention(days: number) {
     await perform('history-retention', () => setHistoryRetentionCommand(days))
-    await syncHistory()
+    await syncRuntimeSnapshot(true)
   }
 
   /** 手动刷新配对码（不重启服务）。 */
@@ -522,12 +612,15 @@ export function useDesktopHost() {
     cancelStateEvent?.()
     cancelErrorEvent?.()
     cancelNoticeEvent?.()
+    cancelWindowVisibilityEvent?.()
+    cancelTransfersEvent?.()
     cancelDragDrop?.()
+    if (visibilityChangeHandler)
+      document.removeEventListener('visibilitychange', visibilityChangeHandler)
+    pollingActive = false
+    clearPollingTimers()
     window.clearTimeout(copyTimer)
     window.clearTimeout(noticeTimer)
-    window.clearInterval(progressTimer)
-    window.clearInterval(pollTimer)
-    window.clearInterval(stateTimer)
   })
 
   return {
@@ -572,6 +665,7 @@ export function useDesktopHost() {
     setShareReceiveDirEnabled,
     rescanReceiveDirectory,
     clearHistory,
+    setLowMemoryTrayMinutes,
     setHistoryRetention,
     refreshAccessCode,
     createTextNote,

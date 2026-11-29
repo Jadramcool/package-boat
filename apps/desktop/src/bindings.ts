@@ -6,6 +6,8 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 /** Commands */
 export const commands = {
 	getState: () => __TAURI_INVOKE<StatePayload_Serialize>("get_state"),
+	/**  一次 IPC 获取设备、活跃传输、任务栏进度；历史可按需附带。 */
+	getDesktopSnapshot: (includeHistory: boolean) => __TAURI_INVOKE<DesktopSnapshot>("get_desktop_snapshot", { includeHistory }),
 	/**  当前已连接/已配对设备（服务未运行时返回空列表）。 */
 	getConnectedDevices: () => __TAURI_INVOKE<ConnectedDevice[]>("get_connected_devices"),
 	/**  当前活跃传输任务（桌面端「传输中」实时监控）。 */
@@ -20,6 +22,8 @@ export const commands = {
 	clearTransferHistory: () => typedError<number, AppError>(__TAURI_INVOKE("clear_transfer_history")),
 	/**  更新传输历史保留天数（0–365；0 关闭并清空）。无需重启服务。 */
 	setHistoryRetention: (days: number) => typedError<Settings_Serialize, AppError>(__TAURI_INVOKE("set_history_retention", { days })),
+	/**  更新隐藏到托盘后释放 WebView 的等待时间；0 表示保持常驻。 */
+	setLowMemoryTrayMinutes: (minutes: number) => typedError<Settings_Serialize, AppError>(__TAURI_INVOKE("set_low_memory_tray_minutes", { minutes })),
 	/**  主动停止一个传输任务（从列表移除，并中止对应下载流）。 */
 	cancelTransfer: (id: string) => typedError<boolean, AppError>(__TAURI_INVOKE("cancel_transfer", { id })),
 	/**  暂停传输任务。 */
@@ -63,6 +67,8 @@ export const events = {
 	errorNotice: makeEvent<ErrorNotice>("error-notice"),
 	stateChanged: makeEvent<StateChanged>("state-changed"),
 	successNotice: makeEvent<SuccessNotice>("success-notice"),
+	transfersChanged: makeEvent<TransfersChanged>("transfers-changed"),
+	windowVisibilityChanged: makeEvent<WindowVisibilityChanged>("window-visibility-changed"),
 };
 
 /* Types */
@@ -107,6 +113,18 @@ export type ConnectedDevice = {
 	online: boolean,
 	/**  是否仍有活跃长连接（SSE 等）。 */
 	connected: boolean,
+};
+
+/**
+ *  桌面端运行时快照：一次 IPC 返回轮询所需的小体积数据。
+ *  历史列表体积可能较大，仅在调用方明确需要时返回。
+ */
+export type DesktopSnapshot = {
+	catalog_revision: number,
+	devices: ConnectedDevice[],
+	transfers: ActiveTransfer[],
+	history: HistoryEntry[] | null,
+	progress: TransferProgress,
 };
 
 /**  设备接入方式。 */
@@ -239,6 +257,8 @@ export type Settings_Deserialize = {
 	share_receive_dir?: boolean,
 	/**  主机侧传输历史保留天数（1–365；0 = 关闭历史）。默认 7 天。 */
 	history_retention_days?: number,
+	/**  隐藏到托盘后释放 WebView 的等待分钟数；0 = 保持 WebView 常驻。 */
+	low_memory_tray_minutes?: number,
 };
 
 /**
@@ -261,6 +281,8 @@ export type Settings_Serialize = {
 	share_receive_dir: boolean,
 	/**  主机侧传输历史保留天数（1–365；0 = 关闭历史）。默认 7 天。 */
 	history_retention_days: number,
+	/**  隐藏到托盘后释放 WebView 的等待分钟数；0 = 保持 WebView 常驻。 */
+	low_memory_tray_minutes: number,
 };
 
 /**  条目来源类型，JSON 序列化为小写。 */
@@ -283,6 +305,7 @@ export type StatePayload_Deserialize = {
 	host: HostState_Deserialize,
 	settings: Settings_Deserialize,
 	items: Item[],
+	catalog_revision: number,
 	version: string,
 	/**  已连接/已配对设备（服务未运行时为空）。 */
 	devices: ConnectedDevice[],
@@ -293,6 +316,7 @@ export type StatePayload_Serialize = {
 	host: HostState_Serialize,
 	settings: Settings_Serialize,
 	items: Item[],
+	catalog_revision: number,
 	version: string,
 	/**  已连接/已配对设备（服务未运行时为空）。 */
 	devices: ConnectedDevice[],
@@ -317,6 +341,15 @@ export type TransferProgress = {
 	/**  总字节数（任一任务未知时为 `None`）。 */
 	total: number | null,
 };
+
+/**  活跃传输或任务栏进度发生变化；仅在主窗口可见时推送。 */
+export type TransfersChanged = {
+	transfers: ActiveTransfer[],
+	progress: TransferProgress,
+};
+
+/**  主窗口可见性变化：前端在隐藏到托盘或最小化时暂停轮询，恢复后再刷新。 */
+export type WindowVisibilityChanged = boolean;
 
 /* Tauri Specta runtime */
 async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {
