@@ -176,7 +176,10 @@ jobs:
           node scripts/merge-latest-json.mjs "$manifest" "$version" "linux-x86_64" "$updater_url" "$updater_sig"
 
           checksum="$bundle/SHA256SUMS.txt"
-          sha256sum "$deb" "$appimage" "$host_tar" >> "$checksum"
+          for asset in "$deb" "$appimage" "$host_tar"; do
+            hash="$(sha256sum "$asset" | awk '{print $1}')"
+            printf '%s  %s\n' "$hash" "$(basename "$asset")" >> "$checksum"
+          done
           gh release upload "$GITHUB_REF_NAME" \
             "$deb" \
             "$deb.sig" \
