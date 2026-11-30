@@ -3125,7 +3125,7 @@ checksum = "13c45bb4a6ae1280ec0803b1ef9d3455eb50f01efbbe1447ab020f1d54fba9d8"
 
 [[package]]
 name = "packetboat-cli"
-version = "0.5.4"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -3137,7 +3137,7 @@ dependencies = [
 
 [[package]]
 name = "packetboat-core"
-version = "0.5.4"
+version = "0.6.0"
 dependencies = [
  "async-stream",
  "async_zip",
@@ -3175,7 +3175,7 @@ dependencies = [
 
 [[package]]
 name = "packetboat-desktop"
-version = "0.5.4"
+version = "0.6.0"
 dependencies = [
  "arboard",
  "packetboat-core",
