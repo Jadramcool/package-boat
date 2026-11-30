@@ -3177,6 +3177,7 @@ dependencies = [
 name = "packetboat-desktop"
 version = "0.5.4"
 dependencies = [
+ "arboard",
  "packetboat-core",
  "serde",
  "serde_json",

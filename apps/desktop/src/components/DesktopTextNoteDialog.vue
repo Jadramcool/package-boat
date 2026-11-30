@@ -2,6 +2,7 @@
 import { AlertCircle, ClipboardPaste, LoaderCircle, Send, X } from '@lucide/vue'
 import { readText } from '@tauri-apps/plugin-clipboard-manager'
 import { computed, nextTick, onMounted, onUnmounted, shallowRef, useTemplateRef } from 'vue'
+import { appendClipboardText } from '@/utils/clipboardText'
 import { formatBytes } from '@/utils/format'
 import { MAX_NOTE_BYTES, utf8ByteLength } from '@/utils/note'
 
@@ -49,9 +50,7 @@ async function pasteClipboard(): Promise<void> {
       pasteMessage.value = '剪贴板是空的'
       return
     }
-    content.value = content.value
-      ? `${content.value.replace(/\n+$/, '')}\n${text}`
-      : text
+    content.value = appendClipboardText(content.value, text)
     pasteMessage.value = '已从剪贴板追加正文'
   }
   catch {

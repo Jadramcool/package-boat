@@ -1,7 +1,7 @@
 // Tauri 命令桥：封装 tauri-specta 生成的 commands，前端组件不直接接触 tauri API。
 // 命令签名与 Rust `commands.rs` 由 bindings.ts 同步，新增命令需在 Rust 侧
 // `collect_commands!` 注册后重跑 `cargo test -p packetboat-desktop` 重新导出。
-import { commands, events, type ActiveTransfer, type AppError, type ConnectedDevice, type DesktopSnapshot, type HistoryEntry, type Item, type TransferProgress } from './bindings'
+import { commands, events, type ActiveTransfer, type AppError, type ClipboardContent, type ConnectedDevice, type DesktopSnapshot, type HistoryEntry, type Item, type TransferProgress } from './bindings'
 import type { DesktopSettings, DesktopState } from './types'
 
 /** 旧命名别名（组件层仍使用 DesktopItem）。 */
@@ -83,6 +83,11 @@ export async function resumeTransfer(id: string): Promise<boolean> {
 
 export async function addLinkedFiles(paths: string[]): Promise<DesktopItem[]> {
   return unwrap(commands.addLinkedFiles(paths))
+}
+
+/** 读取系统剪贴板中的文件/文本；仅响应用户显式粘贴，不后台轮询。 */
+export async function readClipboardContent(): Promise<ClipboardContent> {
+  return unwrap(commands.readClipboardContent())
 }
 
 export async function chooseLinkedFiles(): Promise<DesktopItem[]> {

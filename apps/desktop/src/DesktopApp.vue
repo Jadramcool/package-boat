@@ -17,8 +17,10 @@ import DesktopTextNoteDialog from "@/components/DesktopTextNoteDialog.vue";
 import StorageSettings from "@/components/StorageSettings.vue";
 import WindowTitleBar from "@/components/WindowTitleBar.vue";
 import BrandMark from "@/components/BrandMark.vue";
+import { useClipboardPasteShortcut } from "@/composables/useClipboardPasteShortcut";
 import { useDesktopHost } from "@/composables/useDesktopHost";
 import { useUpdater } from "@/composables/useUpdater";
+import { appendClipboardText } from "@/utils/clipboardText";
 
 const desktop = useDesktopHost();
 const updater = useUpdater();
@@ -46,6 +48,25 @@ function closeNoteDialog(): void {
     return
   noteDialogOpen.value = false
 }
+
+function openPastedText(text: string): void {
+  noteError.value = ''
+  noteContent.value = appendClipboardText(noteContent.value, text)
+  noteDialogOpen.value = true
+}
+
+function pasteFromClipboard(): void {
+  void desktop.pasteFromClipboard(openPastedText)
+}
+
+useClipboardPasteShortcut({
+  canPaste: () => Boolean(desktop.state.value)
+    && !desktop.loading.value
+    && !desktop.busy.value
+    && !noteDialogOpen.value
+    && !updater.dialogOpen.value,
+  paste: pasteFromClipboard,
+})
 
 async function submitNote(title: string, content: string): Promise<void> {
   noteError.value = ''
@@ -227,6 +248,7 @@ onUnmounted(() => {
             @reveal="desktop.revealItem"
             @copy-note="desktop.copyNoteContent"
             @write-note="openNoteDialog"
+            @paste="pasteFromClipboard"
             @unshare="desktop.unshare"
             @choose="desktop.chooseFiles"
             @clear="desktop.clearSharedFiles" />

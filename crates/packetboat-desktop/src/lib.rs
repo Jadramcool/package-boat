@@ -8,6 +8,7 @@
 //! - [`tray`]：系统托盘
 //! - [`window`]：窗口与进程生命周期
 
+mod clipboard;
 mod commands;
 mod error;
 mod events;
@@ -67,6 +68,7 @@ mod tests {
                 commands::pause_transfer,
                 commands::resume_transfer,
                 commands::add_linked_files,
+                commands::read_clipboard_content,
                 commands::choose_linked_files,
                 commands::unshare,
                 commands::clear_shared_files,
@@ -151,6 +153,7 @@ pub fn run() {
             commands::pause_transfer,
             commands::resume_transfer,
             commands::add_linked_files,
+            commands::read_clipboard_content,
             commands::choose_linked_files,
             commands::unshare,
             commands::clear_shared_files,

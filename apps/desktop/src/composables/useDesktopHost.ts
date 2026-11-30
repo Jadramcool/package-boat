@@ -17,6 +17,7 @@ import {
   getNoteContent,
   getState,
   pauseTransfer as pauseTransferCommand,
+  readClipboardContent,
   refreshAccessCode as refreshAccessCodeCommand,
   rescanReceiveDir as rescanReceiveDirCommand,
   resumeTransfer as resumeTransferCommand,
@@ -384,6 +385,39 @@ export function useDesktopHost() {
     })
   }
 
+  /**
+   * 显式粘贴：文件走原位共享，文本交给调用方打开投递弹窗。
+   * 不监听剪贴板变化，避免后台读取用户剪贴板。
+   */
+  async function pasteFromClipboard(onText: (text: string) => void): Promise<void> {
+    if (busy.value)
+      return
+    busy.value = 'clipboard'
+    errorMessage.value = ''
+    try {
+      const content = await readClipboardContent()
+      if (content.kind === 'files') {
+        await perform('files', async () => {
+          const added = await addLinkedFiles(content.paths)
+          showAddedNotice(added.length)
+        })
+        return
+      }
+      if (content.kind === 'text') {
+        onText(content.text)
+        return
+      }
+      showNotice('剪贴板里没有可粘贴的文件或文本。')
+    }
+    catch (error) {
+      errorMessage.value = messageFrom(error)
+    }
+    finally {
+      if (busy.value === 'clipboard')
+        busy.value = ''
+    }
+  }
+
   function showAddedNotice(count: number) {
     showNotice(count > 0
       ? `已添加 ${count} 个共享文件`
@@ -657,6 +691,7 @@ export function useDesktopHost() {
     resumeTransfer,
     chooseFiles,
     addDroppedFiles,
+    pasteFromClipboard,
     unshare,
     clearSharedFiles,
     chooseReceiveDirectory,

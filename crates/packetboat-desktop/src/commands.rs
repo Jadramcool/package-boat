@@ -1,6 +1,7 @@
 //! Tauri 命令：状态查询、共享管理、接收目录、服务开关与进度。
 //! 命令命名与 JSON 结构与 Go 版 Wails `DesktopApp` 对齐，前端用 `invoke` 调用。
 
+use crate::clipboard::{self, ClipboardContent};
 use crate::error::AppError;
 use crate::state::{
     build_state, emit_error, emit_notice, emit_state_changed, Desktop, StatePayload,
@@ -73,6 +74,15 @@ pub async fn add_linked_files(
             Err(err.into())
         }
     }
+}
+
+/// 读取系统剪贴板：文件管理器复制的文件路径优先，否则回退到文本。
+#[tauri::command]
+#[specta::specta]
+pub async fn read_clipboard_content() -> Result<ClipboardContent, AppError> {
+    tauri::async_runtime::spawn_blocking(clipboard::read_clipboard_content)
+        .await
+        .map_err(|err| AppError::new(format!("读取剪贴板任务失败：{err}")))?
 }
 
 /// 弹出文件选择对话框并原位共享所选文件。

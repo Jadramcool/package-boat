@@ -32,6 +32,8 @@ export const commands = {
 	resumeTransfer: (id: string) => typedError<boolean, AppError>(__TAURI_INVOKE("resume_transfer", { id })),
 	/**  原位共享一批文件（来自拖拽或选择），返回本次新增的条目。 */
 	addLinkedFiles: (paths: string[]) => typedError<Item[], AppError>(__TAURI_INVOKE("add_linked_files", { paths })),
+	/**  读取系统剪贴板：文件管理器复制的文件路径优先，否则回退到文本。 */
+	readClipboardContent: () => typedError<ClipboardContent, AppError>(__TAURI_INVOKE("read_clipboard_content")),
 	/**  弹出文件选择对话框并原位共享所选文件。 */
 	chooseLinkedFiles: () => typedError<Item[], AppError>(__TAURI_INVOKE("choose_linked_files")),
 	/**  取消共享：只移出共享清单，不删除磁盘文件（含本地文件 / 远程接收）。 */
@@ -96,6 +98,9 @@ export type ActiveTransfer = {
  *  `Serialize` 输出纯字符串；`specta(transparent)` 让生成的 TS 类型同为 `string`。
  */
 export type AppError = string;
+
+/**  前端一次粘贴需要区分的内容类型。 */
+export type ClipboardContent = { kind: "files"; paths: string[] } | { kind: "text"; text: string } | { kind: "empty" };
 
 /**  桌面端展示的已连接设备。 */
 export type ConnectedDevice = {

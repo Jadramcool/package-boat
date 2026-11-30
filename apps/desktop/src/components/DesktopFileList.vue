@@ -5,6 +5,7 @@ import {
   ArrowUp,
   ClipboardPaste,
   FilePlus2,
+  FileText,
   FolderUp,
   Inbox,
   LoaderCircle,
@@ -39,6 +40,7 @@ const emit = defineEmits<{
   unshare: [id: string];
   copyNote: [id: string];
   writeNote: [];
+  paste: [];
   choose: [];
   clear: [];
 }>();
@@ -50,6 +52,8 @@ const sortedItems = computed(() => sortFiles(props.items, sortState.value));
 const totalSize = computed(() =>
   formatBytes(props.items.reduce((total, item) => total + item.size, 0)),
 );
+
+const actionsBusy = computed(() => Boolean(props.busy))
 
 const totalDownloads = computed(() =>
   props.items.reduce((total, item) => total + (item.download_count ?? 0), 0),
@@ -75,19 +79,30 @@ function sortIcon(key: FileSortKey) {
       <span class="drop-icon" aria-hidden="true">
         <FolderUp :size="16" :stroke-width="1.7" />
       </span>
-      <p class="drop-copy">把文件拖到这里 · 仅保存原始路径，不复制、不移动</p>
+      <p class="drop-copy">拖入或按 Ctrl/⌘+V 粘贴文件 · 仅登记原始路径</p>
       <div class="drop-actions">
+        <button
+          class="paste-file-button"
+          type="button"
+          title="粘贴剪贴板中的文件或文本"
+          :disabled="actionsBusy"
+          @click="emit('paste')">
+          <LoaderCircle v-if="props.busy === 'clipboard'" class="spin" :size="14" />
+          <ClipboardPaste v-else :size="14" />
+          {{ props.busy === 'clipboard' ? '读取中…' : '粘贴' }}
+        </button>
         <button
           class="text-note-button"
           type="button"
-          :disabled="props.busy === 'files' || props.busy === 'note'"
+          :disabled="actionsBusy"
           @click="emit('writeNote')">
-          <ClipboardPaste :size="14" />
+          <FileText :size="14" />
           投递文本
         </button>
         <button
+          class="file-pick-button"
           type="button"
-          :disabled="props.busy === 'files' || props.busy === 'note'"
+          :disabled="actionsBusy"
           @click="emit('choose')">
           <LoaderCircle v-if="props.busy === 'files'" class="spin" :size="14" />
           <FilePlus2 v-else :size="14" />
@@ -324,10 +339,13 @@ function sortIcon(key: FileSortKey) {
   position: relative;
   z-index: 1;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
 }
-.drop-zone .text-note-button {
+.drop-zone .text-note-button,
+.drop-zone .file-pick-button {
   border-color: var(--line-strong);
   background: var(--surface);
   color: var(--ink);
@@ -336,6 +354,11 @@ function sortIcon(key: FileSortKey) {
   border-color: var(--info);
   background: var(--info-wash);
   color: var(--info);
+}
+.drop-zone .file-pick-button:hover:not(:disabled) {
+  border-color: var(--acid-deep);
+  background: var(--acid-wash);
+  color: var(--ink);
 }
 /* 56px：清单标题是内容区的「页标题」，19px 时比行内的 13px 文件名只重一点，
    层级不足以撑起整张卡。放到 22px 后与拖放条、列头拉开明确的三级层次。 */
