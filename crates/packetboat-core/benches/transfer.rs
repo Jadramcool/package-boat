@@ -492,6 +492,7 @@ impl UploadSpec {
 
 fn benchmark_client() -> BenchResult<reqwest::Client> {
     Ok(reqwest::Client::builder()
+        .no_proxy()
         .cookie_store(true)
         .timeout(Duration::from_secs(60 * 60))
         .build()?)

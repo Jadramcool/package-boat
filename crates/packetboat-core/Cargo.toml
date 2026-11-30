@@ -19,6 +19,8 @@ futures-util = { workspace = true }
 subtle = { workspace = true }
 tempfile = { workspace = true }
 if-addrs = { workspace = true }
+hostname = "0.4"
+dirs = "6"
 httpdate = { workspace = true }
 mime_guess = { workspace = true }
 fs2 = { workspace = true }
@@ -42,7 +44,7 @@ specta = ["dep:specta"]
 
 [dev-dependencies]
 tracing-subscriber = { workspace = true }
-reqwest = { version = "0.12", features = ["json", "cookies", "multipart", "stream"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "cookies", "multipart", "stream", "rustls-tls"] }
 flate2 = "1"
 
 [[bench]]

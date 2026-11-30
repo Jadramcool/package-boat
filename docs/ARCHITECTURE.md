@@ -35,11 +35,20 @@ Vue browser UI ── HTTP/SSE ──> packetboat-core
 
 传输结束后由 `TransferRegistry` 写入主机侧历史（`history.rs` → 数据目录 `history.json`）：状态为 `complete` / `cancelled` / `incomplete`。每个实际传输事件生成独立历史 ID；并发 Range 共用一个任务，后续重新下载则生成新记录。条目同时保存实际 `transferred_bytes` 与 `total_bytes`，按 `settings.history_retention_days`（默认 7 天，0 关闭并清空）和 500 条硬上限裁剪。桌面通过 Tauri 命令、浏览器通过 `GET/DELETE /api/history` 读取与清空。
 
+## 主机入口
+
+同一 `packetboat-core` 由两个宿主复用：
+
+- `packetboat-desktop`：Windows / Linux Tauri 图形宿主；macOS 已提供平台配置并通过 CI 编译检查，暂未做运行时验证。
+- `packetboat-cli`：跨平台 headless 宿主，Linux 通过 systemd user service 或直接运行 `packetboat-host`。
+
+CLI 和桌面端共享同一 Catalog、设置、传输历史与 HTTP 服务；Linux 路径键使用大小写敏感的 `/` 语义，Windows 使用大小写不敏感的 `\` 语义，macOS 按默认 APFS 行为使用大小写不敏感的 `/` 语义。
+
 ## 桌面资源边界
 
 桌面端通过单个运行时快照获取设备、活跃传输、任务栏进度和按需历史。Catalog 使用单调 revision：只有真实条目/下载次数变化时才重新拉取完整清单，避免大目录每 5 秒重复序列化。
 
-传输进度由核心层 `watch` 版本通道合并为 Tauri 事件，窗口隐藏或销毁时不向前端推送。关闭到托盘后默认保留窗口 10 分钟；超时销毁 WebView，只保留 Rust 服务与托盘，再次打开时重建窗口并从快照恢复界面。显式退出和更新重启不受“最后窗口关闭”保护影响。
+传输进度由核心层 `watch` 版本通道合并为 Tauri 事件，窗口隐藏或销毁时不向前端推送。关闭到托盘后默认保留窗口 10 分钟；超时销毁 WebView，只保留 Rust 服务与托盘，再次打开时重建窗口并从快照恢复界面。Linux/WebKitGTK 会在销毁隐藏窗口前显式终止 WebProcess，并在显式退出/更新重启时等待内容进程结束，避免重复恢复累积进程或留下孤儿进程。显式退出和更新重启不受“最后窗口关闭”保护影响。
 
 ## 持久化
 

@@ -190,6 +190,8 @@ pub fn run() {
             host,
             version: VERSION.to_string(),
             webview_release_generation: std::sync::atomic::AtomicU64::new(0),
+            #[cfg(target_os = "linux")]
+            shutdown_started: std::sync::atomic::AtomicBool::new(false),
         })
         .invoke_handler(builder.invoke_handler())
         .setup(move |app| {
@@ -238,13 +240,33 @@ pub fn run() {
         })
         .build(tauri::generate_context!())
         .expect("error while building PacketBoat desktop")
-        .run(|_app, event| {
-            // 低内存托盘模式会销毁最后一个窗口；仅显式退出（托盘“退出”/更新重启）才结束进程。
-            if let tauri::RunEvent::ExitRequested {
+        .run(|_app, event| match event {
+            // 低内存托盘模式会销毁最后一个窗口；无退出码的 ExitRequested 必须阻止。
+            tauri::RunEvent::ExitRequested {
                 api, code: None, ..
-            } = event
-            {
+            } => api.prevent_exit(),
+            // Linux/WebKitGTK 在进程退出时可能遗留 WebProcess。先阻止退出，主线程
+            // 终止内容进程并等待其消失，再以同一退出码结束，覆盖托盘退出和更新重启。
+            #[cfg(target_os = "linux")]
+            tauri::RunEvent::ExitRequested {
+                api,
+                code: Some(code),
+                ..
+            } => {
+                let desktop = _app.state::<Desktop>();
+                if desktop
+                    .shutdown_started
+                    .swap(true, std::sync::atomic::Ordering::SeqCst)
+                {
+                    return;
+                }
                 api.prevent_exit();
+                let app = _app.clone();
+                tauri::async_runtime::spawn(async move {
+                    window::release_web_process_for_exit(&app).await;
+                    app.exit(code);
+                });
             }
+            _ => {}
         });
 }

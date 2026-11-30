@@ -106,3 +106,84 @@ jobs:
           gh release create $env:GITHUB_REF_NAME --verify-tag --generate-notes $releaseAssets
         env:
           GH_TOKEN: ${{ github.token }}
+
+  linux:
+    needs: windows
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libgtk-3-dev \
+            libxdo-dev \
+            libssl-dev \
+            desktop-file-utils \
+            xdg-utils
+      - run: pnpm install --frozen-lockfile
+      - name: Verify release version
+        run: |
+          node scripts/check-versions.mjs
+          node -e "const v=require('./apps/desktop/package.json').version; const tag=process.env.GITHUB_REF_NAME.replace(/^v/, ''); if (v !== tag) process.exit(1)"
+      - name: Test Linux host
+        run: cargo test -p packetboat-core -p packetboat-cli -p packetboat-desktop
+      - name: Build headless host
+        run: cargo build -p packetboat-cli --release
+      - name: Build Linux desktop bundles
+        run: pnpm run build:desktop
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      - name: Package Linux artifacts and merge release metadata
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bundle="target/release/bundle"
+          version="${GITHUB_REF_NAME#v}"
+          appimage="$(find "$bundle/appimage" -maxdepth 1 -type f -name '*.AppImage' | head -n 1)"
+          updater="$appimage"
+          updater_sig="$appimage.sig"
+          deb="$(find "$bundle/deb" -maxdepth 1 -type f -name '*.deb' | head -n 1)"
+          test -n "$appimage"
+          test -n "$updater"
+          test -n "$updater_sig"
+          test -n "$deb"
+
+          host_tar="$bundle/packetboat-host-linux-x86_64.tar.gz"
+          tar -C target/release -czf "$host_tar" packetboat-host
+          cp packaging/systemd/user/packetboat-host.service "$bundle/packetboat-host.service"
+
+          gh release download "$GITHUB_REF_NAME" --pattern latest.json --dir "$bundle" --clobber
+          gh release download "$GITHUB_REF_NAME" --pattern SHA256SUMS.txt --dir "$bundle" --clobber
+          manifest="$bundle/latest.json"
+          updater_url="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$(basename "$updater")"
+          node scripts/merge-latest-json.mjs "$manifest" "$version" "linux-x86_64" "$updater_url" "$updater_sig"
+
+          checksum="$bundle/SHA256SUMS.txt"
+          sha256sum "$deb" "$appimage" "$host_tar" >> "$checksum"
+          gh release upload "$GITHUB_REF_NAME" \
+            "$deb" \
+            "$deb.sig" \
+            "$appimage" \
+            "$updater_sig" \
+            "$host_tar" \
+            "$bundle/packetboat-host.service" \
+            "$checksum" \
+            "$manifest" \
+            --clobber

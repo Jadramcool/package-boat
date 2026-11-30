@@ -40,6 +40,7 @@ fn temp_dir(tag: &str) -> PathBuf {
 
 fn cookie_client() -> reqwest::Client {
     reqwest::Client::builder()
+        .no_proxy()
         .cookie_store(true)
         .build()
         .unwrap()

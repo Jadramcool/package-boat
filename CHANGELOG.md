@@ -2,7 +2,26 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)。
 
-## [Unreleased]
+## [0.5.4] - 2026-11-30
+
+### Added
+
+- 新增 `packetboat-cli` / `packetboat-host` Linux headless 主机，复用配对、HTTP、上传下载、历史、文件监听和浏览器接收页。
+- CLI 支持 XDG 数据目录、自定义接收目录、原位共享路径、配对开关、历史保留和 systemd user service。
+- Tauri Linux 桌面端在 Ubuntu 26.04 / GNOME Wayland 实机验证：托盘、关闭到托盘、单实例、配对、上传下载、历史、文件选择、剪贴板、文件夹定位、置顶和接收目录扫描。
+- Linux 发布包新增 `.deb`、AppImage、AppImage 自动更新元数据与 headless 主机压缩包；AppImage 自动启用 WebKitGTK 兼容绘制模式，deb 则继续使用系统 WebKit。CI 增加 Ubuntu 主机/桌面检查和 macOS 编译检查。
+- macOS Tauri 平台配置、`.icns` 图标、本地网络用途说明与默认 APFS 大小写不敏感路径语义已补齐（仅代码级支持）。
+
+### Changed
+
+- Catalog 路径键改为平台语义：Windows/macOS 默认大小写不敏感，Linux 使用大小写敏感的 `/` 路径，避免错误合并不同文件。
+- 应用数据目录支持 Windows LocalAppData、macOS Application Support 和 Linux XDG data home；接收目录跟随系统 Downloads 位置。
+- 默认设备名改用跨平台主机名解析。
+
+### Fixed
+
+- 修复 Linux/WebKitGTK 隐藏托盘后旧 `WebKitWebProcess` 不退出、重复打开持续累积进程的问题；显式退出也会先清理内容进程，避免孤儿进程和崩溃报告。
+- 端到端测试和传输基准的 loopback HTTP 客户端显式绕过系统代理，消除代理环境下偶发 502。
 
 ## [0.5.3] - 2026-11-29
 
@@ -165,7 +184,8 @@
 
 - 移除独立命令行服务端（`packetboat` CLI），仅保留 Windows 桌面端。
 
-[Unreleased]: https://github.com/Jadramcool/package-boat/compare/v0.5.3...HEAD
+[Unreleased]: https://github.com/Jadramcool/package-boat/compare/v0.5.4...HEAD
+[0.5.4]: https://github.com/Jadramcool/package-boat/compare/v0.5.3...v0.5.4
 [0.5.3]: https://github.com/Jadramcool/package-boat/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/Jadramcool/package-boat/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/Jadramcool/package-boat/compare/v0.5.0...v0.5.1

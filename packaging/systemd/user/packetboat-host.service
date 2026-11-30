@@ -1,0 +1,18 @@
+[Unit]
+Description=PacketBoat LAN transfer host
+Documentation=https://github.com/Jadramcool/package-boat
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/packetboat-host --host 0.0.0.0 --port 8080 --share-receive-dir
+Environment=RUST_LOG=info
+Restart=on-failure
+RestartSec=3
+KillSignal=SIGTERM
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=default.target

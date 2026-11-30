@@ -1,3 +1,4 @@
+import { BundleType, getBundleType } from '@tauri-apps/api/app'
 import { relaunch } from '@tauri-apps/plugin-process'
 import { check, type Update } from '@tauri-apps/plugin-updater'
 import { computed, shallowRef } from 'vue'
@@ -18,6 +19,7 @@ export function useUpdater() {
   const dialogOpen = shallowRef(false)
   let pendingUpdate: Update | null = null
   let messageTimer: number | undefined
+  let selfUpdateSupported: boolean | undefined
 
   const hasNotes = computed(() => updateNotes.value.trim().length > 0)
 
@@ -49,11 +51,30 @@ export function useUpdater() {
     updateNotes.value = placeholder.test(raw) ? '' : raw
   }
 
+  async function canSelfUpdate(): Promise<boolean> {
+    if (selfUpdateSupported !== undefined)
+      return selfUpdateSupported
+    try {
+      const bundleType = await getBundleType()
+      selfUpdateSupported = bundleType !== BundleType.Deb && bundleType !== BundleType.Rpm
+    }
+    catch {
+      // 浏览器预览或自动化环境拿不到 bundle type 时保留原有更新行为
+      selfUpdateSupported = true
+    }
+    return selfUpdateSupported
+  }
   // silent：启动时静默检查——有新版本/失败仍提示；无更新不打扰
   // 非 silent（手动「检查更新」）：成功失败都必须提示
   async function checkForUpdate(silent = true) {
     if (status.value === 'checking' || status.value === 'downloading')
       return
+    if (!(await canSelfUpdate())) {
+      status.value = 'idle'
+      if (!silent)
+        setMessage('当前安装方式请使用系统包管理器更新', false)
+      return
+    }
     status.value = 'checking'
     if (!silent)
       setMessage('正在检查更新…', true)

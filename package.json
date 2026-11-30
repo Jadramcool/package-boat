@@ -13,7 +13,9 @@
     "lint": "pnpm --filter packetboat-desktop-ui run lint",
     "typecheck": "pnpm --filter packetboat-desktop-ui run typecheck",
     "check:versions": "node scripts/check-versions.mjs",
-    "audit:desktop": "pwsh -NoProfile -File scripts/resource-audit.ps1"
+    "audit:desktop": "pwsh -NoProfile -File scripts/resource-audit.ps1",
+    "build:host": "cargo build -p packetboat-cli --release",
+    "run:host": "cargo run -p packetboat-cli --"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2"

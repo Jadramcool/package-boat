@@ -18,6 +18,50 @@ jobs:
       - name: Verify version consistency
         run: node scripts/check-versions.mjs
 
+  linux-host:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+      - name: Install host build dependencies
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev
+      - name: Test core and Linux host
+        run: cargo test -p packetboat-core -p packetboat-cli
+      - name: Build Linux host
+        run: cargo build -p packetboat-cli --release
+      - name: Smoke test Linux host
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          pid=""
+          cleanup() {
+            if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+              kill -TERM "$pid" 2>/dev/null || true
+              wait "$pid" 2>/dev/null || true
+            fi
+            rm -rf "$tmp"
+          }
+          trap cleanup EXIT
+          printf 'linux-host-smoke' > "$tmp/shared.txt"
+          ./target/release/packetboat-host             --data-dir "$tmp/data"             --receive-dir "$tmp/incoming"             --port 0             --no-pairing             --share "$tmp/shared.txt"             --history-days 0 > "$tmp/host.log" 2>&1 &
+          pid=$!
+          sleep 3
+          kill -0 "$pid"
+          grep -q "PacketBoat 主机" "$tmp/host.log"
+          grep -q "访问地址" "$tmp/host.log"
+          kill -TERM "$pid"
+          wait "$pid"
+          pid=""
+      - name: Package Linux host
+        run: tar -C target/release -czf packetboat-host-linux-x86_64.tar.gz packetboat-host
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packetboat-host-linux-x86_64
+          path: packetboat-host-linux-x86_64.tar.gz
+
   rust:
     runs-on: windows-latest
     steps:
@@ -68,6 +112,46 @@ jobs:
       - run: pnpm run build
       - name: Verify embedded browser assets are current
         run: git diff --exit-code -- crates/packetboat-core/assets/dist
+
+  linux-desktop-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Install Tauri Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y             libwebkit2gtk-4.1-dev             libayatana-appindicator3-dev             librsvg2-dev             patchelf             libgtk-3-dev             libxdo-dev             libssl-dev
+      - run: pnpm install --frozen-lockfile
+      - name: Test desktop host
+        run: cargo test -p packetboat-desktop
+      - name: Validate Tauri Linux build
+        run: pnpm run build:desktop:check
+
+  macos-desktop-check:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - name: Validate Tauri macOS build
+        run: pnpm run build:desktop:check
 
   desktop-bundle:
     runs-on: windows-latest

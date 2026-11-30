@@ -124,6 +124,59 @@ impl Store {
         self.inner.read().expect("settings lock poisoned").clone()
     }
 
+    /// 更新设备显示名称。
+    pub fn set_device_name(&self, name: &str) -> Result<Settings, String> {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Err("设备名称不能为空".to_string());
+        }
+        let mut guard = self.inner.write().expect("settings lock poisoned");
+        let previous = guard.clone();
+        guard.device_name = trimmed.to_string();
+        match self.save_locked(&guard) {
+            Ok(()) => Ok(guard.clone()),
+            Err(err) => {
+                *guard = previous;
+                Err(err)
+            }
+        }
+    }
+
+    /// 更新监听地址。
+    pub fn set_host(&self, host: &str) -> Result<Settings, String> {
+        let trimmed = host.trim();
+        if trimmed.is_empty() {
+            return Err("监听地址不能为空".to_string());
+        }
+        let mut guard = self.inner.write().expect("settings lock poisoned");
+        let previous = guard.clone();
+        guard.host = trimmed.to_string();
+        match self.save_locked(&guard) {
+            Ok(()) => Ok(guard.clone()),
+            Err(err) => {
+                *guard = previous;
+                Err(err)
+            }
+        }
+    }
+
+    /// 更新单文件大小上限。
+    pub fn set_max_upload_bytes(&self, bytes: i64) -> Result<Settings, String> {
+        if bytes <= 0 {
+            return Err("单文件大小上限必须大于 0".to_string());
+        }
+        let mut guard = self.inner.write().expect("settings lock poisoned");
+        let previous = guard.clone();
+        guard.max_upload_bytes = bytes;
+        match self.save_locked(&guard) {
+            Ok(()) => Ok(guard.clone()),
+            Err(err) => {
+                *guard = previous;
+                Err(err)
+            }
+        }
+    }
+
     /// 更新接收目录：先创建目录，再落盘；失败时恢复原值。
     pub fn set_receive_dir(&self, directory: &str) -> Result<Settings, String> {
         let trimmed = directory.trim();
@@ -316,12 +369,24 @@ mod tests {
         assert!(store.set_low_memory_tray_minutes(61).is_err());
 
         let reloaded = Store::open(path, test_settings()).unwrap();
-        assert_eq!(
-            reloaded.get().receive_dir,
-            receive.to_str().unwrap().replace('/', "\\")
-        );
+        assert_eq!(reloaded.get().receive_dir, receive.to_string_lossy());
         assert_eq!(reloaded.get().low_memory_tray_minutes, 5);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cli_setters_validate_and_update_values() {
+        let store = Store::open(PathBuf::new(), test_settings()).unwrap();
+        store.set_device_name("Linux Box").unwrap();
+        store.set_host("127.0.0.1").unwrap();
+        store.set_max_upload_bytes(512 * 1024 * 1024).unwrap();
+        let settings = store.get();
+        assert_eq!(settings.device_name, "Linux Box");
+        assert_eq!(settings.host, "127.0.0.1");
+        assert_eq!(settings.max_upload_bytes, 512 * 1024 * 1024);
+        assert!(store.set_device_name(" ").is_err());
+        assert!(store.set_host(" ").is_err());
+        assert!(store.set_max_upload_bytes(0).is_err());
     }
 
     #[test]

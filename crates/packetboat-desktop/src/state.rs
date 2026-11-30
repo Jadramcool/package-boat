@@ -6,6 +6,8 @@ use packetboat_core::catalog::{Catalog, Item};
 use packetboat_core::host::{HostManager, HostState};
 use packetboat_core::settings::{Settings, Store as SettingsStore};
 use serde::Serialize;
+#[cfg(target_os = "linux")]
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 use tauri::AppHandle;
@@ -19,6 +21,9 @@ pub struct Desktop {
     pub version: String,
     /// 窗口显示会递增该值，使尚未触发的低内存托盘释放任务失效。
     pub webview_release_generation: AtomicU64,
+    /// 显式退出流程已经开始，避免 Linux WebProcess 清理后再次拦截退出。
+    #[cfg(target_os = "linux")]
+    pub shutdown_started: AtomicBool,
 }
 
 /// 返回给前端的完整状态快照（与 Go 版 `DesktopState` 字段一致）。

@@ -5,7 +5,7 @@
 ## 近期：开源基础与可靠性
 
 - [x] 将浏览器接收页源代码纳入 workspace，移除仅提交构建产物的过渡状态
-- [x] GitHub Release 自动构建 Windows 安装包、CLI 压缩包与 SHA-256 校验和
+- [x] GitHub Release 自动构建 Windows/Linux 桌面包、CLI 压缩包与 SHA-256 校验和
 - [ ] Windows 安装包代码签名（需要维护者配置签名证书）
 - [x] 大文件与弱网基准测试，覆盖并发上传、Range 下载和中断恢复
 - [x] 桌面端低内存托盘、Catalog revision 与传输事件化，降低空闲资源占用
@@ -32,7 +32,11 @@
 
 ## 长期：跨平台与安全
 
-- macOS、Linux 桌面打包与移动端适配
+- [x] Linux headless CLI 主机与 XDG 路径
+- [x] Linux Tauri 桌面 GUI、deb/AppImage 打包与 AppImage 自动更新
+- [x] macOS Tauri 平台配置、图标、本地网络说明与 CI 编译检查
+- [ ] macOS 运行时验证、签名与公证（当前无测试环境）
+- [ ] 移动端适配
 - 可选 HTTPS、本地证书与设备信任管理
 - 端到端加密和一次性分享链接
 - 按需同步目录

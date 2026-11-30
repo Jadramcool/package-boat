@@ -135,14 +135,13 @@ impl Catalog {
     /// 清空落在 `receive_dir` 下的 inbox 隐藏路径，返回移除条数。
     fn clear_hidden_under(&self, receive_dir: &Path) -> usize {
         let dir_key = normalize_path_key(&receive_dir.to_string_lossy());
-        let prefix = format!("{dir_key}\\");
         let removed = {
             let mut hidden = self
                 .hidden_inbox
                 .write()
                 .expect("hidden inbox lock poisoned");
             let before = hidden.len();
-            hidden.retain(|key| !(key == &dir_key || key.starts_with(&prefix)));
+            hidden.retain(|key| key != &dir_key && !path_key_is_under(key, &dir_key));
             before - hidden.len()
         };
         if removed == 0 {
@@ -248,7 +247,7 @@ impl Catalog {
                 .map_err(|err| format!("读取文件 {:?}: {err}", absolute))?;
             validate_shareable(&absolute, &metadata)?;
 
-            let key = absolute.to_string_lossy().to_lowercase();
+            let key = normalize_path_key(&absolute.to_string_lossy());
             if !seen.insert(key) {
                 continue;
             }
@@ -662,7 +661,7 @@ impl Catalog {
         if let Some(dir) = self.inbox_dir() {
             let dir_key = normalize_path_key(&dir.to_string_lossy());
             let item_key = normalize_path_key(&item.local_path);
-            return item_key.starts_with(&format!("{dir_key}\\"));
+            return path_key_is_under(&item_key, &dir_key);
         }
         false
     }
@@ -830,16 +829,61 @@ fn apply_disk_meta(item: &mut Item) {
     item.available = false;
 }
 
+#[cfg(windows)]
 fn normalize_path_key(path: &str) -> String {
-    path.replace('/', "\\").to_lowercase()
+    let mut value = path.replace('/', "\\").to_lowercase();
+    let drive_root = value.len() == 3 && value.as_bytes().get(1) == Some(&b':');
+    if !drive_root {
+        while value.len() > 1 && value.ends_with('\\') {
+            value.pop();
+        }
+    }
+    value
+}
+
+#[cfg(target_os = "macos")]
+fn normalize_path_key(path: &str) -> String {
+    let mut value = path.to_lowercase();
+    while value.len() > 1 && value.ends_with('/') {
+        value.pop();
+    }
+    value
+}
+
+#[cfg(all(not(windows), not(target_os = "macos")))]
+fn normalize_path_key(path: &str) -> String {
+    let mut value = path.to_string();
+    while value.len() > 1 && value.ends_with('/') {
+        value.pop();
+    }
+    value
+}
+
+fn path_key_relative<'a>(path: &'a str, parent: &str) -> Option<&'a str> {
+    if path == parent {
+        return Some("");
+    }
+    let rest = path.strip_prefix(parent)?;
+    if parent.ends_with(std::path::MAIN_SEPARATOR) {
+        Some(rest)
+    } else {
+        rest.strip_prefix(std::path::MAIN_SEPARATOR)
+    }
+}
+
+fn path_key_is_under(path: &str, parent: &str) -> bool {
+    path_key_relative(path, parent).is_some_and(|relative| !relative.is_empty())
+}
+
+fn path_key_is_direct_child(path: &str, parent: &str) -> bool {
+    path_key_relative(path, parent).is_some_and(|relative| {
+        !relative.is_empty() && !relative.contains(std::path::MAIN_SEPARATOR)
+    })
 }
 
 fn path_event_matches_item(item: &Item, changed_key: &str) -> bool {
     let item_path = normalize_path_key(&item.local_path);
-    if item_path == changed_key {
-        return true;
-    }
-    if item_path.starts_with(&format!("{changed_key}\\")) {
+    if item_path == changed_key || path_key_is_under(&item_path, changed_key) {
         return true;
     }
     Path::new(&item.local_path)
@@ -852,17 +896,12 @@ fn file_name_of(path: &Path) -> &std::ffi::OsStr {
     path.file_name().unwrap_or(path.as_os_str())
 }
 
-/// 大小写不敏感的路径比较（Windows 语义；对非 ASCII 字符做 Unicode 简单折叠）。
+/// 按当前平台的文件系统语义比较路径。
 fn find_by_path<'a>(items: &'a [Item], path: &str) -> Option<&'a Item> {
+    let key = normalize_path_key(path);
     items
         .iter()
-        .find(|item| path_eq_ignore_case(&item.local_path, path))
-}
-
-fn path_eq_ignore_case(a: &str, b: &str) -> bool {
-    let a: String = a.chars().flat_map(char::to_lowercase).collect();
-    let b: String = b.chars().flat_map(char::to_lowercase).collect();
-    a == b
+        .find(|item| normalize_path_key(&item.local_path) == key)
 }
 
 /// 接收目录扫描条目 id：`inbox:` + 路径 UTF-8 的小写十六进制。
@@ -968,11 +1007,7 @@ fn resolve_inbox_item(id: &str, receive_dir: &Path) -> Option<(Item, std::fs::Me
     // 仅允许解析接收目录内的直接子项，避免 id 伪造指向任意路径。
     let receive_key = normalize_path_key(&receive_dir.to_string_lossy());
     let path_key = normalize_path_key(&path.to_string_lossy());
-    if path_key == receive_key || !path_key.starts_with(&format!("{receive_key}\\")) {
-        return None;
-    }
-    let rest = &path_key[receive_key.len() + 1..];
-    if rest.contains('\\') {
+    if !path_key_is_direct_child(&path_key, &receive_key) {
         return None;
     }
     let metadata = std::fs::symlink_metadata(&path).ok()?;
@@ -1033,19 +1068,13 @@ mod tests {
             .add_linked(&[original.to_string_lossy().into_owned()])
             .unwrap();
         assert_eq!(added.len(), 1);
-        assert_eq!(
-            added[0].local_path,
-            original.to_string_lossy().replace('/', "\\")
-        );
+        assert_eq!(added[0].local_path, original.to_string_lossy());
         assert_eq!(added[0].source_type, SourceType::Linked);
 
         let reloaded = Catalog::open(catalog_path).unwrap();
         let items = reloaded.list();
         assert_eq!(items.len(), 1);
-        assert_eq!(
-            items[0].local_path,
-            original.to_string_lossy().replace('/', "\\")
-        );
+        assert_eq!(items[0].local_path, original.to_string_lossy());
         assert!(original.exists());
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -1100,18 +1129,68 @@ mod tests {
     }
 
     #[test]
-    fn duplicates_skipped_case_insensitively() {
+    fn duplicates_follow_platform_path_semantics() {
         let root = temp_dir("dup");
         let original = root.join("Report.TXT");
         std::fs::write(&original, b"x").unwrap();
         let store = Catalog::open(PathBuf::new()).unwrap();
-        let upper = original.to_string_lossy().to_uppercase();
         let first = store
             .add_linked(&[original.to_string_lossy().into_owned()])
             .unwrap();
         assert_eq!(first.len(), 1);
-        let second = store.add_linked(&[upper]).unwrap();
+
+        #[cfg(windows)]
+        let duplicate = original.to_string_lossy().to_uppercase();
+        #[cfg(not(windows))]
+        let duplicate = original.to_string_lossy().into_owned();
+        let second = store.add_linked(&[duplicate]).unwrap();
         assert!(second.is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_path_keys_are_case_sensitive_and_slash_based() {
+        assert_eq!(normalize_path_key("/tmp/PacketBoat/"), "/tmp/PacketBoat");
+        assert!(path_key_is_under("/tmp", "/"));
+        assert!(path_key_is_under(
+            "/tmp/PacketBoat/a.txt",
+            "/tmp/PacketBoat"
+        ));
+        assert!(!path_key_is_under(
+            "/tmp/packetboat/a.txt",
+            "/tmp/PacketBoat"
+        ));
+        assert!(!path_key_is_under(
+            "/tmp/PacketBoat-old/a.txt",
+            "/tmp/PacketBoat"
+        ));
+        assert!(path_key_is_direct_child(
+            "/tmp/PacketBoat/a.txt",
+            "/tmp/PacketBoat"
+        ));
+        assert!(!path_key_is_direct_child(
+            "/tmp/PacketBoat/sub/a.txt",
+            "/tmp/PacketBoat"
+        ));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_catalog_keeps_case_distinct_files() {
+        let root = temp_dir("case-sensitive");
+        let upper = root.join("Report.TXT");
+        let lower = root.join("report.txt");
+        std::fs::write(&upper, b"upper").unwrap();
+        std::fs::write(&lower, b"lower").unwrap();
+        let catalog = Catalog::open(PathBuf::new()).unwrap();
+        let added = catalog
+            .add_linked(&[
+                upper.to_string_lossy().into_owned(),
+                lower.to_string_lossy().into_owned(),
+            ])
+            .unwrap();
+        assert_eq!(added.len(), 2);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1273,10 +1352,7 @@ mod tests {
         assert!(manual.id.starts_with("inbox:"));
         assert_eq!(manual.source_type, SourceType::Inbox);
         let resolved = catalog.resolve(&manual.id).unwrap();
-        assert_eq!(
-            resolved.0.local_path,
-            plain.to_string_lossy().replace('/', "\\")
-        );
+        assert_eq!(resolved.0.local_path, plain.to_string_lossy());
 
         catalog.set_inbox_dir(None);
         assert!(catalog

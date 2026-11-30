@@ -10,7 +10,7 @@
 
 [![Release](https://img.shields.io/github/v/release/Jadramcool/package-boat?style=flat-square)](https://github.com/Jadramcool/package-boat/releases)
 [![License](https://img.shields.io/badge/license-MIT-4d6707?style=flat-square)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-1f271c?style=flat-square)](https://github.com/Jadramcool/package-boat/releases)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-1f271c?style=flat-square)](https://github.com/Jadramcool/package-boat/releases)
 [![Rust](https://img.shields.io/badge/Rust-Axum-d7f954?style=flat-square&labelColor=1f271c)](https://www.rust-lang.org/)
 [![Tauri](https://img.shields.io/badge/Tauri-2-1f271c?style=flat-square)](https://v2.tauri.app/)
 [![Vue](https://img.shields.io/badge/Vue-3-35495e?style=flat-square)](https://vuejs.org/)
@@ -19,7 +19,11 @@
 
 ![PacketBoat 品牌标 · PB-05 私域航迹](docs/images/logos/packetboat-private-wake.svg)
 
-![PacketBoat Windows 桌面端真实界面](docs/images/desktop-live.png)
+![PacketBoat 桌面端真实界面](docs/images/desktop-live.png)
+
+### Ubuntu / GNOME Wayland 实机
+
+![PacketBoat Ubuntu GNOME Wayland 桌面端](docs/images/desktop-linux.png)
 
 </div>
 
@@ -51,7 +55,7 @@
 - 💾 **稳健落盘**：磁盘空间预检（不足返回 507）、写满错误识别、24 小时残留 `.part` 回收
 - 📝 **文本 / 剪贴板投递**：桌面主程序与浏览器接收页均可投递短文本，写入接收目录 `.txt` 并进入共享清单，可下载或复制
 - 🪟 **Windows 任务栏进度**：传输进度直接显示在任务栏图标上
-- 🔁 **应用内自动更新**：启动静默检查，发现新版本一键安装重启；检查失败仅 toast 提示
+- 🔁 **应用内自动更新**：Windows 与 Linux AppImage 启动静默检查，发现新版本一键安装重启；deb 等系统包由包管理器升级
 
 ### 📂 共享与目录表
 
@@ -101,9 +105,9 @@
 
 ### 🗺️ 计划中（尚未支持）
 
-- mDNS 设备发现 · 英文界面 · 安装包代码签名 · HTTPS/HTTP2 与端到端加密 · 跨平台桌面打包
+- mDNS 设备发现 · 英文界面 · Windows 安装包代码签名 · macOS 实机验证与公证 · HTTPS/HTTP2 与端到端加密
 
-完整路线见 [ROADMAP.md](ROADMAP.md)，版本变化见 [CHANGELOG.md](CHANGELOG.md)（当前 **0.5.3**）。
+完整路线见 [ROADMAP.md](ROADMAP.md)，版本变化见 [CHANGELOG.md](CHANGELOG.md)（当前 **0.5.4**）。
 
 ---
 
@@ -143,14 +147,18 @@
 
 | 组件 | 说明 |
 |---|---|
-| 🪟 Windows 10 / 11 | 当前仅面向 Windows 桌面端 |
+| 🪟 Windows 10 / 11 | Windows 桌面端与 NSIS 安装包 |
 | 🦀 Rust stable | 编译核心服务与桌面端 |
 | 📦 Node.js + pnpm | 前端构建（仓库通过 `packageManager` 固定 pnpm 版本） |
-| 🧰 [Tauri 2 Windows 依赖](https://v2.tauri.app/start/prerequisites/) | WebView2、MSVC 等 |
+| 🐧 Linux | Tauri 桌面端（deb/AppImage）或无需图形桌面的 headless CLI 主机 |
+| 🍎 macOS | Tauri 桌面端代码级支持；当前 CI 仅做编译检查 |
+| 🧰 [Tauri 2 依赖](https://v2.tauri.app/start/prerequisites/) | Windows WebView2/MSVC、Linux WebKitGTK、macOS Xcode 等 |
 
 ### 安装使用（发布包）
 
-1. 前往 [Releases](https://github.com/Jadramcool/package-boat/releases) 下载 Windows NSIS 安装包（附 `SHA256SUMS.txt`）
+1. 前往 [Releases](https://github.com/Jadramcool/package-boat/releases) 下载对应平台安装包（附 `SHA256SUMS.txt`）
+   - Windows：NSIS 安装包
+   - Linux：`.deb` 或 AppImage；AppImage 支持应用内自动更新，`.deb` 走系统包管理手动升级
 2. 安装并打开 PacketBoat，窗口会自动启动局域网服务
 3. 记下界面上的 **访问地址** 与 **六位配对码**
 4. 在同一 Wi-Fi 的手机 / 电脑浏览器打开该地址，输入配对码
@@ -176,15 +184,26 @@ pnpm run dev:web       # 终端 2：浏览器接收页 Vite 热更新
 
 ```powershell
 pnpm run build           # 前端构建 + 同步嵌入资源
-pnpm run build:desktop   # Windows 安装包
+pnpm run build:desktop   # 当前平台安装包（Windows NSIS / Linux deb + AppImage）
 ```
+
+### Linux CLI 主机
+
+Linux 可使用无界面主机进程，浏览器接收页、配对、上传、下载、历史和文件监听与桌面端共用同一核心：
+
+```bash
+cargo build -p packetboat-cli --release
+./target/release/packetboat-host --share-receive-dir
+```
+
+默认使用 XDG 数据目录与系统 Downloads 下的 `PacketBoat` 接收目录，并支持 systemd user service。详细安装、防火墙和参数说明见 [Linux Host](docs/LINUX_HOST.md)。
 
 ---
 
 ## 🧭 典型用法
 
 ```text
-主机（装了 PacketBoat 的 Windows）
+主机（装了 PacketBoat 的 Windows / Linux 桌面）
   │  启动服务 → 显示 http://192.168.x.x:port + 配对码 482915
   │
   ├─ 拖拽文件到窗口 ──► 原位共享（路径登记，不复制）
@@ -207,13 +226,14 @@ pnpm run build:desktop   # Windows 安装包
 ## 🏗️ 架构一览
 
 ```text
+Vue desktop UI ── Tauri commands ──┐
+                                   ▼
 Vue browser UI ── HTTP / SSE ──► packetboat-core（Axum）
-                                      ▲
-                                      │ Tauri commands
-                                      │
-                               packetboat-desktop（Windows）
-                                      ▲
-                               Vue desktop UI
+                                   ▲
+                    ┌──────────────┴──────────────┐
+                    │                             │
+          packetboat-desktop             packetboat-cli
+      （Windows / Linux GUI）           （Linux headless）
 ```
 
 | 模块 | 职责 |
@@ -302,9 +322,9 @@ PacketBoat 的威胁模型是 **可信局域网**，不是公网文件托管：
 
 **近期** ✅ 开源基础与可靠性（基准、临时文件回收、自动更新等）  
 **中期** ✅ 0.5.3：低内存托盘 · 传输事件化 · Catalog revision · 桌面端文本投递 · 主机侧传输历史 · 文本 / 剪贴板投递与复制 · 列表排序 · 设备监控 · 完整下载计数 · 桌面传输中 · Range + 并发限流
-**长期** 🌍 跨平台、可选 HTTPS/HTTP2、端到端加密  
+**长期** 🚧 0.5.4：Linux CLI / 桌面端 / AppImage 更新已落地，macOS 配置与 CI 编译支持；macOS 实机验证、移动端及可选 HTTPS/HTTP2、端到端加密仍待完成
 
-详见 [ROADMAP.md](ROADMAP.md) 与 [CHANGELOG.md](CHANGELOG.md)（当前版本 **0.5.3**）。
+详见 [ROADMAP.md](ROADMAP.md) 与 [CHANGELOG.md](CHANGELOG.md)（当前版本 **0.5.4**）。
 
 ---
 

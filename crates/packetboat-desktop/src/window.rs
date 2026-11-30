@@ -74,6 +74,27 @@ pub fn schedule_webview_release(app: &AppHandle) {
                 return;
             };
             if !window.is_visible().unwrap_or(true) && !window.is_minimized().unwrap_or(false) {
+                #[cfg(target_os = "linux")]
+                {
+                    use webkit2gtk::WebViewExt;
+
+                    // WebKitGTK 在最后一个 WebView 销毁后仍可能保留 WebProcess。
+                    // 主线程内先终止内容进程，再销毁窗口，避免每次托盘恢复都累积新进程。
+                    let window_for_destroy = window.clone();
+                    let result = window.with_webview(move |webview| {
+                        webview.inner().terminate_web_process();
+                        if let Err(err) = window_for_destroy.destroy() {
+                            warn!("释放隐藏窗口 WebView 失败: {err}");
+                        }
+                    });
+                    if let Err(err) = result {
+                        warn!("终止 Linux WebProcess 失败，改为直接销毁窗口: {err}");
+                        if let Err(err) = window.destroy() {
+                            warn!("释放隐藏窗口 WebView 失败: {err}");
+                        }
+                    }
+                }
+                #[cfg(not(target_os = "linux"))]
                 if let Err(err) = window.destroy() {
                     warn!("释放隐藏窗口 WebView 失败: {err}");
                 }
@@ -96,15 +117,64 @@ fn webview_release_delay(minutes: i64) -> Option<Duration> {
     Some(Duration::from_secs((minutes as u64).saturating_mul(60)))
 }
 
-/// 默认设备名：优先取主机名，缺失时使用固定文案。
+/// 默认设备名：统一使用核心库的跨平台主机名解析。
 pub fn default_device_name() -> String {
-    std::env::var("COMPUTERNAME")
-        .or_else(|_| std::env::var("HOSTNAME"))
-        .ok()
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| "PacketBoat 文件站".to_string())
+    packetboat_core::appdata::default_device_name()
 }
 
+/// Linux 退出前终止 WebKitGTK 内容进程，避免系统留下孤儿进程或崩溃报告。
+#[cfg(target_os = "linux")]
+pub async fn release_web_process_for_exit(app: &AppHandle) {
+    use webkit2gtk::WebViewExt;
+
+    if let Some(window) = app.get_webview_window("main") {
+        let (terminated_tx, terminated_rx) = tokio::sync::oneshot::channel();
+        let result = window.with_webview(move |webview| {
+            webview.inner().terminate_web_process();
+            let _ = terminated_tx.send(());
+        });
+        match result {
+            Ok(()) => {
+                let _ = tokio::time::timeout(Duration::from_secs(2), terminated_rx).await;
+            }
+            Err(err) => warn!("退出时终止 Linux WebProcess 失败: {err}"),
+        }
+    }
+
+    for _ in 0..40 {
+        if linux_web_process_children(std::process::id()).is_empty() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    warn!("退出前仍有 Linux WebProcess 未结束");
+}
+
+#[cfg(target_os = "linux")]
+fn linux_web_process_children(parent_pid: u32) -> Vec<u32> {
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| entry.file_name().to_string_lossy().parse::<u32>().ok())
+        .filter(|pid| {
+            let Ok(status) = std::fs::read_to_string(format!("/proc/{pid}/status")) else {
+                return false;
+            };
+            let mut ppid = None;
+            let mut is_web_process = false;
+            for line in status.lines() {
+                if let Some(value) = line.strip_prefix("Name:\t") {
+                    is_web_process = value == "WebKitWebProcess";
+                } else if let Some(value) = line.strip_prefix("PPid:\t") {
+                    ppid = value.parse::<u32>().ok();
+                }
+            }
+            is_web_process && ppid == Some(parent_pid)
+        })
+        .collect()
+}
 /// 退出：先优雅停止局域网服务，再退出进程。
 pub fn quit_app(app: &AppHandle) {
     let app = app.clone();

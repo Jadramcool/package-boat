@@ -1,0 +1,20 @@
+[package]
+name = "packetboat-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+readme.workspace = true
+description = "Headless PacketBoat host for Linux and other desktop platforms"
+publish = false
+
+[[bin]]
+name = "packetboat-host"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive", "env"] }
+packetboat-core = { path = "../packetboat-core" }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }

@@ -1,9 +1,9 @@
 [workspace]
 resolver = "2"
-members = ["crates/packetboat-core", "crates/packetboat-desktop"]
+members = ["crates/packetboat-core", "crates/packetboat-cli", "crates/packetboat-desktop"]
 
 [workspace.package]
-version = "0.5.3"
+version = "0.5.4"
 edition = "2021"
 license = "MIT"
 readme = "README.md"
